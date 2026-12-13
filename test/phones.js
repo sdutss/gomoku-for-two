@@ -130,6 +130,7 @@ async function phones(t, count = 2, size = [320, 568], accounts = []) {
       events.Hide();
     });
     clients.push({
+      get app() { return app; },
       tap,
       cell,
       gesture,

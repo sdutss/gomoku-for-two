@@ -6,7 +6,6 @@ const letterUI = require('./letters-view');
 const pointLabel = i => String.fromCharCode(65 + i % SIZE) + (Math.floor(i / SIZE) + 1);
 const localLabel = { local: '同屏', remote: '双手机', practice: '练习' };
 const fontFallback = '"PingFang SC","Microsoft YaHei",sans-serif';
-const samePoint = (a, b) => a && b && a.id === b.id;
 const clamp = (number, min, max) => Math.max(min, Math.min(max, number));
 
 class CanvasView {
@@ -17,6 +16,7 @@ class CanvasView {
     if (wx.loadFont) {
       try { this.titleFont = wx.loadFont('images/title.ttf'); } catch (_) { this.titleFont = ''; }
     }
+    this.fitted = new Map();
     this.resize();
     this.portraits = [];
     if (wx.createImage) {
@@ -62,8 +62,10 @@ class CanvasView {
   }
 
   buttonAt(point) {
-    return [...this.buttons].reverse().find((button) => point.x >= button.x
-      && point.x <= button.x + button.w && point.y >= button.y && point.y <= button.y + button.h);
+    for (let n = this.buttons.length - 1; n >= 0; n--) {
+      const b = this.buttons[n];
+      if (point.x >= b.x && point.x <= b.x + b.w && point.y >= b.y && point.y <= b.y + b.h) return b;
+    }
   }
 
   boardPoint(point) {
@@ -83,11 +85,25 @@ class CanvasView {
     ctx.textAlign = options.align || 'left';
     ctx.textBaseline = 'middle';
     const string = String(value == null ? '' : value);
-    if (options.width && ctx.measureText(string).width > options.width) {
-      const chars = Array.from(string);
-      while (chars.length && ctx.measureText(chars.join('') + '…').width > options.width) chars.pop();
-      ctx.fillText(chars.join('') + '…', x, y);
-    } else ctx.fillText(string, x, y);
+    if (!options.width) return ctx.fillText(string, x, y);
+    const key = ctx.font + '/' + options.width + '/' + string;
+    let fitted = this.fitted.get(key);
+    if (fitted === undefined) {
+      fitted = string;
+      if (ctx.measureText(string).width > options.width) {
+        const chars = Array.from(string);
+        let lo = 0, hi = chars.length;
+        while (lo < hi) {
+          const n = Math.ceil((lo + hi) / 2);
+          if (ctx.measureText(chars.slice(0, n).join('') + '…').width <= options.width) lo = n;
+          else hi = n - 1;
+        }
+        fitted = chars.slice(0, lo).join('') + '…';
+      }
+      if (this.fitted.size >= 320) this.fitted.clear();
+      this.fitted.set(key, fitted);
+    }
+    ctx.fillText(fitted, x, y);
   }
 
   rect(x, y, w, h, fill, radius = 0, stroke = null) {
@@ -131,6 +147,11 @@ class CanvasView {
   press(id, x, y, w, h, draw) {
     const ctx = this.ctx;
     ctx.save();
+    if (this.app.pressed === id) {
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.scale(.975, .975);
+      ctx.translate(-x - w / 2, -y - h / 2);
+    }
     draw();
     ctx.restore();
   }
@@ -187,15 +208,15 @@ class CanvasView {
 
   button(id, label, x, y, w, h, action, kind = 'quiet', icon = '') {
     const pressed = this.app.pressed === id && !!action;
-    const fill = kind === 'primary' ? (pressed ? palette.deepJade : palette.jade)
+    const fill = kind === 'primary' ? (pressed ? palette.pressed : palette.jade)
       : kind === 'flat' ? (pressed ? palette.tint : null) : pressed ? palette.tint : palette.surface;
     const color = kind === 'primary' ? palette.ivory : palette.ink;
     this.press(id, x, y, w, h, () => {
       if (!action) this.ctx.globalAlpha = .7;
-      if (fill) this.rect(x, y, w, h, fill, 13, kind === 'quiet' ? palette.line : null);
+      if (fill) this.rect(x, y, w, h, fill, palette.radius.control, kind === 'quiet' ? palette.line : null);
       const shift = icon === 'back' ? -8 : icon ? 9 : 0;
       const usable = w - (icon ? 38 : 14);
-      const fontSize = clamp(Math.floor(usable / Math.max(1,Array.from(label).length)), 12, 14);
+      const fontSize = clamp(Math.floor(usable / Math.max(1,Array.from(label).length)), 12, kind === 'primary' ? palette.type.action : palette.type.body);
       this.text(label, x + w / 2 - shift, y + h / 2, fontSize,
         { align: 'center', weight: 620, color, width: usable });
       if (icon) this.icon(icon, icon === 'back' ? x + 15 : x + w - 20, y + h / 2, color);
@@ -235,7 +256,7 @@ class CanvasView {
 
   board(x, y, size, config = {}) {
     const ctx = this.ctx;
-    const radius = size < 140 ? 9 : 17;
+    const radius = size < 140 ? 8 : palette.radius.board;
     const small = config.count === 9;
     const count = small ? 9 : SIZE;
     const padding = small ? size * .096 : config.playing || config.interactive ? Math.max(10, size / 30) : size * (size < 140 ? .083 : .066);
@@ -249,18 +270,11 @@ class CanvasView {
     stone.addColorStop(.46, '#e2e8d7');
     stone.addColorStop(1, '#c3d4c3');
     ctx.shadowColor = 'rgba(46,64,48,.21)';
-    ctx.shadowBlur = size < 140 ? 6 : 16;
-    ctx.shadowOffsetY = size < 140 ? 3 : 7;
-    this.rect(x, y, size, size, stone, radius, '#b0a278');
+    ctx.shadowBlur = size < 140 ? 3 : 7;
+    ctx.shadowOffsetY = size < 140 ? 1 : 3;
+    this.rect(x, y, size, size, stone, radius);
     ctx.shadowColor = 'transparent';
     ctx.clip();
-    if (size >= 140) {
-      for (let grain = 1; grain <= 125; grain++) {
-        const px = x + (grain * 79 % 127) * size / 127;
-        const py = y + (grain * 53 % 131) * size / 131;
-        this.circle(px, py, grain % 5 === 0 ? .9 : .45, grain % 3 ? 'rgba(111,60,57,.10)' : 'rgba(255,255,255,.48)');
-      }
-    }
     const edge = step * (count - 1);
     for (let i = 0; i < count; i++) {
       const offset = i * step;
@@ -289,7 +303,14 @@ class CanvasView {
     for (const move of stones.values()) {
       const px = startX + move.i % SIZE * step;
       const py = startY + Math.floor(move.i / SIZE) * step;
-      this.stone(px, py, step * .444, move.color);
+      const pending = config.pending && move.index === last;
+      const pop = move.index === last && config.playing && !pending ? this.app.stonePulse || 0 : 0;
+      this.stone(px, py, step * (.45 + .07 * pop), move.color, pending ? .68 : 1);
+      if (pending) {
+        this.circle(px, py, step * .53, null, palette.ochre, 1.7);
+        this.circle(px, py, step * .12, palette.gold);
+        continue;
+      }
       if (move.index === last && size > 140) {
         this.circle(px, py, step * .14, null, move.color === 1 ? '#f2d993' : '#76501b', 1.25);
       }
@@ -733,16 +754,21 @@ class CanvasView {
     const app = this.app;
     const cx = this.w / 2;
     const wing = cx - 55;
-    this.rect(10, y, this.w - 20, 61, palette.surface, 14);
+    this.line(14, y + 61, this.w - 14, y + 61);
     [first, 1 - first].forEach((seat, index) => {
       const x = index ? this.w - wing / 2 - 11 : wing / 2 + 11;
       const cpu = game.source === 'computer';
       const name = cpu ? seat === 1 ? '电脑' : app.names[app.room.seat || 0] : (game.seatNames || app.names)[seat];
       const active = !game.arrivals && seat === game.turn;
       const color = game.black === seat ? '黑' : '白';
-      const state = game.arrivals ? '待开局' : active ? cpu && seat === 1 ? '思考中' : '落子' : '等待';
+      const remote = app.mode === 'remote';
+      const waiting = remote && app.pendingMove && app.pendingMove.id === game.id && app.pendingMove.ply === game.moves.length;
+      const state = game.arrivals ? game.arrivals[seat] ? '已入座' : '待入座'
+        : active ? waiting ? '同步中' : cpu && seat === 1 ? '思考中' : remote && !index ? '你落子' : '落子'
+        : remote && index && !app.isPartnerHere() ? app.cloudError ? '待重连' : '离开中' : '等待';
+      if (active) this.rect(x - wing / 2 + 3, y + 2, wing - 6, 54, palette.active, 10);
       this.text(name, x, y + 20, 15, { align: 'center', weight: 620, width: wing - 8 });
-      this.text(color + '棋 · ' + state, x, y + 42, 11,
+      this.text(color + '棋 · ' + state, x, y + 42, 12,
         { align: 'center', color: active ? palette.jade : palette.mute, width: wing - 6 });
     });
     const timed = remaining !== null;
@@ -793,23 +819,26 @@ class CanvasView {
     const mine = app.mayPlace(game);
     const previewSeat = local ? game.turn : first;
     const preview = app.selection < 0 ? null : { i: app.selection, color: previewSeat === game.black ? 1 : 2 };
-    const pending = app.pendingMove;
-    const moves = pending && pending.id === game.id && pending.ply === game.moves.length
-      ? [...game.moves, pending] : game.moves;
-    this.board(left, top, size, { moves, preview, playing: true, interactive: !game.arrivals });
+    const pending = app.pendingMove && app.pendingMove.id === game.id &&
+      app.pendingMove.ply === game.moves.length && app.pendingMove;
+    const moves = pending ? [...game.moves, pending] : game.moves;
+    this.board(left, top, size, { moves, preview, pending, playing: true, interactive: !game.arrivals });
     if (game.arrivals) {
       const count = app.startCount(game);
-      const caption = game.started ? count ? count + ' 秒后开局' : '正在开局' : '等双方入座';
-      this.rect(this.w / 2 - 70, top + size / 2 - 22, 140, 44, palette.surface, 13);
+      const caption = app.cloudError ? '正在等重连' : game.started ? count ? count + ' 秒后开局' : '正在开局' : '待开局 · 等双方入座';
+      this.rect(this.w / 2 - 97, top + size / 2 - 22, 194, 44, palette.surface, 13);
       this.text(caption, this.w / 2, top + size / 2, 19, { align: 'center', weight: 650 });
-      this.text(game.started ? '准备落子' : '等' + app.names[1 - app.room.seat] + '回到棋盘，棋钟才开始走', left + 8, foot + 22, 13, { color: palette.mute, width: size - 16 });
+      this.text(app.cloudError ? '点上方重试，连上后核对开局' : game.started ? '双方已入座，倒数后开局' :
+        game.arrivals[1 - app.room.seat] ? '对方已入座，正在核对你的座位' : '等对方回到棋盘再开始，离桌后可回来', left + 8, foot + 22, 13, { color: palette.mute, width: size - 16 });
       return;
     }
     const finger = app.touch;
     if (finger && finger.board === game.id && (finger.magnify || finger.moved) && !app.committing)
       this.magnify(finger.hover, moves, previewSeat === game.black ? 1 : 2);
-    const detail = !local && !computer && app.cloudError ? preview ? '选点已保留，重新连接后再确认' : '等网络恢复后核对棋局'
-      : app.committing ? Date.now() - app.sentAt > 1800 ? '正在核对落子，稍等一下' : '落子同步中' : remaining === 0 ? '正在确认超时结果'
+    const detail = pending ? pointLabel(pending.i) + (app.cloudError || Date.now() - app.sentAt >= palette.motion.slow
+      ? ' 正在核对落子，请勿重复提交' : ' 落子同步中')
+      : !local && !computer && app.cloudError ? preview ? '选点已保留，重新连接后再确认' : '等网络恢复后核对棋局'
+      : remaining === 0 ? '正在确认超时结果'
       : preview ? mine ? '再点此处落子' : '已预选，轮到你时再点一次'
         : mine ? '点选交叉点，可滑动微调' : '等对方落子时，可以先选点';
     const place = preview && mine && !app.committing && remaining !== 0 &&
@@ -1133,6 +1162,10 @@ class CanvasView {
   }
 
   render(app) {
+    if (this.renderedRoom !== app.room.roomId) {
+      this.fitted.clear();
+      this.renderedRoom = app.room.roomId;
+    }
     this.app = app;
     this.buttons = [];
     this.grid = null;
@@ -1171,4 +1204,4 @@ function dateLabel(time) {
   return (date.getUTCMonth() + 1) + '月' + date.getUTCDate() + '日';
 }
 
-module.exports = { CanvasView, samePoint };
+module.exports = { CanvasView };

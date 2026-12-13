@@ -1,7 +1,9 @@
-const { CanvasView, samePoint } = require('./view');
+const { CanvasView } = require('./view');
+const { bindInput } = require('./input');
 const { LocalStore } = require('./local-store');
 const connection = require('./room-connection');
 const rules = require('./rules');
+const { motion } = require('./palette');
 const { Together, description } = require('./together');
 const { Letters } = require('./letters');
 const { PairReplay } = require('./replay');
@@ -82,6 +84,7 @@ class RoomApp {
     if (platform.onNetworkStatusChange) platform.onNetworkStatusChange(({ isConnected }) => {
       if (!isConnected) {
         this.cancelSync();
+        this.syncPicture = null;
         this.cloudError = '网络断开了，正在等你回来';
         this.redraw();
       } else if (this.visible) this.refresh();
@@ -93,10 +96,7 @@ class RoomApp {
       const card = offer && offer.by === seat ? this.offerCard(offer) : { title: '五子有你 · 情侣五子棋' };
       return { ...card, imageUrl: shareCover };
     });
-    platform.onTouchStart((event) => this.touchStart(event));
-    platform.onTouchMove((event) => this.touchMove(event));
-    platform.onTouchEnd((event) => this.touchEnd(event));
-    platform.onTouchCancel(() => this.cancelTouch());
+    this.cancelTouch = bindInput(this);
     platform.onHide(() => {
       this.visible = false;
       this.cancelSync();
@@ -203,6 +203,7 @@ class RoomApp {
     this.pauseReplay();
     this.cancelComputerTurn();
     this.page = page;
+    clearTimeout(this.loupeTimer);
     this.touch = null;
     this.syncMusic();
     this.selection = -1;
@@ -235,7 +236,16 @@ class RoomApp {
   }
 
   modal(title, content, action, confirmText = '确定') {
-    this.wx.showModal({ title, content, confirmText, success: ({ confirm }) => { if (confirm) action(); } });
+    const current = this.stillHere();
+    this.wx.showModal({ title, content, confirmText, success: ({ confirm }) => {
+      if (confirm && current()) action();
+    } });
+  }
+
+  stillHere() {
+    const nav = this.navigationVersion, visit = this.foregroundVisit, room = this.room.roomId;
+    return () => this.visible && this.navigationVersion === nav &&
+      this.foregroundVisit === visit && this.room.roomId === room;
   }
 
   share(title, query) {
@@ -253,153 +263,24 @@ class RoomApp {
     } catch (error) { failed(error); }
   }
 
-  touchStart(event) {
-    if (!event.touches || event.touches.length !== 1) { this.cancelTouch(); return; }
-    const point = this.view.point(event.touches[0]);
-    const button = this.view.buttonAt(point);
-    this.touch = { point, button, scroll: this.view.scrollView, offset: this.view.scrollView ? this.scroll[this.view.scrollView.name] || 0 : 0, moved: false };
-    if (button && button.id === 'replay-track') {
-      this.touch.track = button;
-      this.pauseReplay();
-      this.seekAt(point.x, button);
-      return;
-    }
-    const cell = !button && this.view.boardPoint(point);
-    if (!button && this.page === 'letter' && this.letters.g && cell >= 0) {
-      this.touch.mail = { id: this.letters.g.id, seq: this.letters.g.seq, cell };
-      return;
-    }
-    if (!button && this.page === 'replay' && this.record && rules.valid(cell)) {
-      const index = this.record.moves.findIndex(move => move.i === cell);
-      if (index >= 0 && index < this.ply) this.touch.replay = { id: this.record.id, cell, ply: index + 1 };
-      return;
-    }
-    if (!button && this.page === 'duet' && cell >= 0) {
-      const play = this.together;
-      const g = play.session;
-      if (!g || !play.canPick()) { this.touch = null; return; }
-      this.touch.duet = g.id;
-      this.touch.seq = g.seq;
-      this.touch.startCell = cell;
-      this.touch.confirm = !Play.needsPair(g.position) && play.selection[0] === cell;
-      if (!Play.needsPair(g.position)) play.select(cell);
-    } else if (!button && rules.valid(cell) && this.page === 'game') {
-      const game = this.currentGame();
-      this.touch.board = game.id;
-      this.touch.confirm = this.selection === cell && this.mayPlace(game);
-      this.touch.startCell = cell;
-      this.touch.hover = cell;
-      this.tapBoard(cell, false);
-      const started = this.touch;
-      clearTimeout(this.loupeTimer);
-      this.loupeTimer = setTimeout(() => {
-        if (this.visible && this.touch === started && !started.moved && !this.menu) {
-          started.magnify = true;
-          this.redraw();
-        }
-      }, 160);
-    }
-    this.pressed = button && button.id;
-    this.redraw();
-  }
-
-  seekAt(x, track) {
-    this.setPly(Math.round((x - track.x) / track.w * this.record.moves.length));
-  }
-
-  touchMove(event) {
-    const touches = event.touches && event.touches.length ? event.touches : event.changedTouches;
-    if (!this.touch || !touches || touches.length !== 1) { this.cancelTouch(); return; }
-    const point = this.view.point(touches[0]);
-    const touch = this.touch;
-    if (touch.track) { this.seekAt(point.x, touch.track); return; }
-    const deltaY = point.y - touch.point.y;
-    if (Math.hypot(point.x - touch.point.x, deltaY) < 9 && !touch.moved) return;
-    touch.moved = true;
-    if (touch.duet) {
-      const play = this.together, g = play.session;
-      if (g && touch.duet === g.id && touch.seq === g.seq && !Play.needsPair(g.position)) {
-        play.select(this.view.boardPoint(point), true);
-      }
-      return;
-    }
-    if (touch.board) {
-      touch.hover = this.view.boardPoint(point);
-      this.tapBoard(touch.hover, false);
-      this.redraw();
-      return;
-    }
-    this.pressed = null;
-    if (touch.scroll && touch.point.y >= touch.scroll.top && touch.point.y <= touch.scroll.bottom) {
-      this.scroll[touch.scroll.name] = Math.max(0, Math.min(touch.scroll.max, touch.offset - deltaY));
-    }
-    this.redraw();
-  }
-
-  touchEnd(event) {
-    clearTimeout(this.loupeTimer);
-    const started = this.touch;
-    const ended = event.changedTouches && event.changedTouches[0];
-    this.touch = null;
-    this.pressed = null;
-    if (started && ended && started.mail && this.page === 'letter' && !this.menu) {
-      const m = this.letters.g, origin = started.mail;
-      const cell = this.view.boardPoint(this.view.point(ended));
-      if (!started.moved && m && m.id === origin.id && m.seq === origin.seq && cell === origin.cell) this.letters.choose(cell);
-      return;
-    }
-    if (started && ended && started.replay && this.page === 'replay' && !this.menu) {
-      const target = started.replay, point = this.view.point(ended);
-      if (!started.moved && this.record && target.id === this.record.id && this.view.boardPoint(point) === target.cell) {
-        this.pauseReplay();
-        this.setPly(target.ply);
-      }
-      return;
-    }
-    if (started && ended && started.track) {
-      this.seekAt(this.view.point(ended).x, started.track);
-      return;
-    }
-    if (started && ended && started.scroll && started.point.y >= started.scroll.top && started.point.y <= started.scroll.bottom) {
-      const dy = this.view.point(ended).y - started.point.y;
-      if (Math.abs(dy) >= 9 || started.moved) {
-        this.scroll[started.scroll.name] = Math.max(0, Math.min(started.scroll.max, started.offset - dy));
-        this.redraw();
-        return;
-      }
-    }
-    if (started && started.duet && ended && this.page === 'duet' && !this.menu) {
-      const play = this.together, g = play.session;
-      if (!g || started.duet !== g.id || started.seq !== g.seq || !play.canPick()) return;
-      const i = this.view.boardPoint(this.view.point(ended));
-      if (started.confirm && !started.moved && started.startCell === i && play.selection[0] === i) return play.commit();
-      if (!started.moved || !Play.needsPair(g.position)) play.select(i, started.moved);
-      return;
-    }
-    if (started && started.board && ended && this.currentGame() && this.currentGame().id === started.board && !this.menu) {
-      const i = this.view.boardPoint(this.view.point(ended));
-      this.tapBoard(i, started.confirm && !started.moved && i === started.startCell);
-      this.redraw();
-      return;
-    }
-    if (!started || !ended || started.moved) { this.redraw(); return; }
-    const point = this.view.point(ended);
-    if (Math.hypot(point.x - started.point.x, point.y - started.point.y) > 12) { this.redraw(); return; }
-    const button = this.view.buttonAt(point);
-    if (samePoint(started.button, button)) button.action();
-    this.redraw();
-  }
-
-  cancelTouch() {
-    clearTimeout(this.loupeTimer);
-    this.touch = null;
-    this.pressed = null;
-    this.redraw();
-  }
-
   clearSelection() {
     if (!this.committing) this.selection = -1;
     this.redraw();
+  }
+
+  pulseStone() {
+    if (!this.visible || this.page !== 'game' || typeof requestAnimationFrame !== 'function') return;
+    const start = Date.now(), current = this.stillHere();
+    const tick = () => {
+      if (this.pulseFrame !== tick) return;
+      const left = 1 - (Date.now() - start) / motion.stone;
+      this.stonePulse = current() && left > 0 ? left * left : 0;
+      if (current()) this.redraw();
+      if (this.stonePulse) requestAnimationFrame(tick);
+      else this.pulseFrame = null;
+    };
+    this.pulseFrame = tick;
+    requestAnimationFrame(tick);
   }
 
   placementFeedback(vibrate = true) {
@@ -414,61 +295,7 @@ class RoomApp {
     const number = ++this.requestNumber;
     const sent = Date.now();
     const data = { version: 4, tableFlow: true, expectedRoom: action === 'sync' ? undefined : this.room.roomId, action, ...args };
-    // A successful board sync is also an acknowledgement. Do not make the next turn
-    // wait for the original request to finish on a slow mobile connection.
-    const pending = action === 'move' && this.pendingMove;
-    const requests = [];
-    if (sync) requests.push(new Promise(resolve => { sync.cancel = () => resolve(null); }));
-    if (args.commandId) {
-      requests.push(new Promise(resolve => {
-        this.commandAck = { id: args.commandId, room: this.room.roomId, resolve };
-      }));
-    }
-    if (action === 'duetMove') {
-      requests.push(new Promise(resolve => {
-        this.duetAck = { game: args.game, op: args.op, resolve };
-      }));
-    }
-    let timer, check, response;
-    if (pending) requests.push(new Promise(resolve => { pending.acknowledge = resolve; }));
-    requests.push(new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Error('网络慢了些，正在核对棋室')), 6500);
-    }));
-    let active = true;
-    const canVerify = () => active && this.visible && data.expectedRoom === this.room.roomId;
-    const verify = pending || args.commandId || action === 'duetMove' ? async () => {
-      if (!canVerify()) return;
-      clearTimeout(check);
-      // A read that started before this write may still reflect the old room.
-      this.cancelSync();
-      await this.refresh();
-      if (!canVerify() || this.cloudError) return;
-      // The first fresh read may also reach the server before the write
-      // commits. Allow one more check without resending the command.
-      const delay = Math.max(180, 620 - (Date.now() - sent));
-      await new Promise(resolve => { check = setTimeout(resolve, delay); });
-      if (!canVerify()) return;
-      this.cancelSync();
-      await this.refresh();
-      return !this.cloudError && canVerify();
-    } : null;
-    if (verify) check = setTimeout(() => {
-      if (canVerify()) {
-        this.redraw();
-        this.wakeRoom();
-      }
-    }, 620);
-    const retrySync = action === 'sync' && (() => active && this.visible && this.refreshing === sync && !this.failures);
-    requests.push(connection.send(this.wx, data, verify, retrySync));
-    try { response = await Promise.race(requests); }
-    finally {
-      active = false;
-      clearTimeout(timer);
-      clearTimeout(check);
-      if (pending) delete pending.acknowledge;
-      if (args.commandId && this.commandAck && args.commandId === this.commandAck.id) this.commandAck = null;
-      if (action === 'duetMove') this.duetAck = null;
-    }
+    const response = await connection.exchange(this, data, sync, sent);
     if (sync && this.refreshing !== sync) return;
     const result = response && response.result;
     if (!result || result.error) throw Error(result && result.error || '云端没有响应');
@@ -476,12 +303,11 @@ class RoomApp {
       throw Error('棋室连接未就绪，请重试');
     }
     const changedRoom = result.roomId && result.roomId !== this.room.roomId;
-    const newerRevision = !changedRoom && result.revision != null && this.room.revision != null && result.revision > this.room.revision;
-    if (result.access && (newerRevision || number >= this.acceptedSnapshot
-      && (changedRoom || result.revision == null || this.room.revision == null || result.revision === this.room.revision))) {
+    if (result.access && connection.accepts(this.room, result, number, this.acceptedSnapshot)) {
       const old = this.room;
       if (result.pairPreview && args.pairCode !== this.entry.pair) delete result.pairPreview;
       this.room = result;
+      if (!sync) this.syncPicture = null;
       if (this.visible && (old.offer && old.offer.by === old.seat || this.page === 'game' && this.mode === 'computer')
         && !changedRoom && old.access === 'bound' && !partnerOnline(old) && partnerOnline(result)) {
         this.toast('你的' + this.partnerName + '上线啦 ♡');
@@ -490,17 +316,7 @@ class RoomApp {
       if (result.now && (this.clockOffset == null || rtt < 2000)) this.clockOffset = result.now - sent - rtt / 2;
       this.lastContact = Date.now();
       this.roundTrip = rtt;
-      if (action === 'sync' && this.commandAck && result.roomId === this.commandAck.room
-        && result.lastCommand === this.commandAck.id) this.commandAck.resolve({ result });
-      const stone = this.pendingMove;
-      if (action === 'sync' && stone && stone.acknowledge) {
-        const confirmed = result.game && result.game.id === stone.id && result.game.moves[stone.ply];
-        if (confirmed || !result.game || result.game.id !== stone.id) {
-          stone.acknowledge({ result: { moved: !!confirmed && confirmed.i === stone.i && confirmed.color === stone.color } });
-        }
-      }
-      if (action === 'sync' && this.duetAck && result.duet && this.duetAck.game === result.duet.id
-        && this.duetAck.op === result.lastDuetOp) this.duetAck.resolve({ result: { confirmed: true } });
+      if (sync) connection.acknowledge(this, result);
       this.acceptedSnapshot = Math.max(this.acceptedSnapshot, number);
       if (changedRoom && old.roomId) { this.historyRequest++; this.history = emptyHistory(); this.historyCache.clear(); }
       const previousRoom = this.storage.boundRoom;
@@ -597,7 +413,10 @@ class RoomApp {
         && old.game.moves.length !== result.game.moves.length) {
         this.keepFreeSelection(result.game);
         const last = result.game.moves[result.game.moves.length - 1];
-        if (last.color !== (result.game.black === result.seat ? 1 : 2)) this.playStone();
+        if (last && last.color !== (result.game.black === result.seat ? 1 : 2)) {
+          this.playStone();
+          this.pulseStone();
+        }
 
       }
     }
@@ -606,24 +425,31 @@ class RoomApp {
 
   async act(action, args, after) {
     if (this.busy) return false;
+    const origin = this.room.roomId;
+    this.syncPicture = null;
     this.busy = true;
     this.sending = action;
     this.sentAt = Date.now();
+    const slow = setTimeout(() => this.redraw(), motion.slow);
     this.redraw();
     try {
       const command = ackActions.has(action) ? { ...args, commandId: makeId('cmd') } : args;
       const result = await this.request(action, command);
+      if (origin && origin !== this.room.roomId && result.roomId !== this.room.roomId) return false;
       this.cloudError = '';
       if (after) await after(result);
       return true;
     } catch (error) {
+      if (origin && origin !== this.room.roomId) return false;
       const message = errorText(error);
       if (error && error.feature) this.room = { ...this.room, [error.feature]: 0 };
       if (/网络|连接|timeout|fail|断网/i.test(message)) this.cloudError = message;
       this.toast(message);
       return false;
     } finally {
+      this.syncPicture = null;
       this.busy = false;
+      clearTimeout(slow);
       this.sending = null;
       this.redraw();
     }
@@ -681,6 +507,10 @@ class RoomApp {
       try { this.persistLocalGame(game, this.page === 'game' && this.mode === 'local'); }
       catch (error) { this.toast(errorText(error)); }
     }
+    if (this.page === 'home' && this.storage.local && this.storage.local.deadline) {
+      const left = this.remaining(this.storage.local, true);
+      if (left !== this.homeClock) { this.homeClock = left; this.redraw(); }
+    }
     const active = this.currentGame();
     if (!active || this.page !== 'game') return;
     const left = this.remaining(active);
@@ -714,7 +544,6 @@ class RoomApp {
       this.syncedVisit = visit;
       this.failures = 0;
       this.cloudError = '';
-      this.redraw();
       if (this.page === 'archive' && before !== 'bound' && this.room.access === 'bound') this.loadHistory();
       if (this.visible && visit === this.foregroundVisit) this.consumeEntry();
       this.flush();
@@ -739,7 +568,11 @@ class RoomApp {
       this.notifiedOffer = offer.id;
       if (this.page !== 'home') this.toast(this.partnerName + '想和你下一盘');
     }
-    this.redraw();
+    // Keep every heartbeat and acknowledgement. Only repaint when the
+    // visible content changes, including expiry/online transitions.
+    const picture = connection.picture(this);
+    if (picture !== this.syncPicture || this.cloudError || this.page === 'settings') this.redraw();
+    this.syncPicture = picture;
   }
 
   consumeEntry() {
@@ -966,10 +799,11 @@ class RoomApp {
     if (!applicant) return;
     const pin = applicant.pin;
     const intent = accept && this.pairPlan && Play.info(this.pairPlan.kind) ? this.pairPlan : null;
+    const current = this.stillHere();
     const apply = () => {
       if (!this.room.applicant || this.room.applicant.pin !== pin) return this.toast('申请已变更，请重新核对');
       return this.act('pairApprove', { pin, accept, intent }, () => {
-        if (!accept) { this.rememberPair(null, null); this.go('home'); this.toast('这份申请已结束'); }
+        if (!accept) { this.rememberPair(null, null); if (current()) this.go('home'); this.toast('这份申请已结束'); }
       });
     };
     if (!accept) return this.modal('婉拒这份申请？', '之前的配对卡也会失效，你可以重新邀请。', apply, '婉拒');
@@ -1006,9 +840,10 @@ class RoomApp {
 
   withdrawJoin() {
     const pin = this.room.pin;
+    const current = this.stillHere();
     this.modal('撤回这份申请？', '对方将不能再确认这一份申请。', () => {
       if (this.room.access === 'waiting' && this.room.pin === pin)
-        this.act('withdrawJoin', { pin }, () => { this.rememberPair(null, null); this.go('home'); });
+        this.act('withdrawJoin', { pin }, () => { this.rememberPair(null, null); if (current()) this.go('home'); });
     }, '撤回');
   }
 
@@ -1072,10 +907,11 @@ class RoomApp {
   chooseNickname(current, save) {
     this.sheet([...defaultNames.map(label => label === current ? label + ' ✓' : label), '自己填写'], index => {
       if (index < defaultNames.length) return save(defaultNames[index]);
+      const currentPage = this.stillHere();
       this.wx.showModal({ title: '你的昵称', editable: true, placeholderText: current || '输入平时用的称呼',
         success: ({ confirm, content }) => {
           const value = String(content || '').trim();
-          if (confirm && value) save(Array.from(value).slice(0, 12).join(''));
+          if (confirm && value && currentPage()) save(Array.from(value).slice(0, 12).join(''));
         } });
     }, '选个称呼');
   }
@@ -1146,7 +982,7 @@ class RoomApp {
     return this.act('offer', { mode, requireAcceptance: true }, result => {
       this.chosenMode = null;
       if (!this.visible || this.foregroundVisit !== visit || this.navigationVersion !== navigation || this.page !== 'home') return;
-      if (result.game) this.resumeRemote();
+      if (this.room.game) this.resumeRemote();
       else if (result.offer && result.offer.by === result.seat && this.room.offer && this.room.offer.id === result.offer.id) {
         this.waitingFor = result.offer.id;
         if (!this.isPartnerHere()) {
@@ -1354,6 +1190,7 @@ class RoomApp {
       if (success) {
         this.selection = -1;
         if (!optimistic) this.placementFeedback();
+        if (this.currentGame() && this.currentGame().id === state.id) this.pulseStone();
       }
       this.redraw();
     }
@@ -1562,11 +1399,12 @@ class RoomApp {
   }
 
   setReady(next, ready) {
-    const visit = this.foregroundVisit;
+    if (this.busy || !next) return false;
+    const current = this.stillHere();
     if (ready) this.waitingFor = next.after;
     else this.waitingFor = null;
     return this.act('rematchReady', { after: next.after, ready }, result => {
-      if (ready && result.game && this.visible && this.foregroundVisit === visit && this.page !== 'game') this.resumeRemote();
+      if (ready && current() && this.room.game && this.room.game.rematchOf === next.after) this.resumeRemote();
     });
   }
 
@@ -1574,7 +1412,8 @@ class RoomApp {
 
   rest(after, game) {
     this.waitingFor = null;
-    return this.act('rest', { after, game }, () => this.go('home'));
+    const current = this.stillHere();
+    return this.act('rest', { after, game }, () => { if (current()) this.go('home'); });
   }
 
   replayResult() {
@@ -1582,7 +1421,12 @@ class RoomApp {
     const next = this.room.nextRound;
     if (next && next.after === this.record.id && next.ready[this.room.seat]) {
       this.waitingFor = null;
-      return this.act('rematchReady', { after: next.after, ready: false }, result => { if (!result.game) show(); else this.resumeRemote(); });
+      const current = this.stillHere();
+      return this.act('rematchReady', { after: next.after, ready: false }, () => {
+        if (!current()) return;
+        if (!this.room.game) show();
+        else this.resumeRemote();
+      });
     }
     show();
   }

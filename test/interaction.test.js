@@ -1,0 +1,174 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { phones, frame } = require('./phones');
+async function pair(t) {
+  const [a,b] = await phones(t);
+  await a.tap('home-邀请另一半');
+  await b.open(a.cards[0]);
+  await b.tap('pair-primary');
+  await a.reload();
+  await a.tap('home-核对申请');
+  await a.tap('pair-primary');
+  await a.answer();
+  await b.reload();
+  return [a,b];
+}
+function press(phone, id) {
+  const b = phone.app.view.buttons.find(button => button.id === id);
+  assert.ok(b, id);
+  const point = {x: b.x + b.w / 2, y: b.y + b.h / 2};
+  phone.events.TouchStart({touches:[point]});
+  return async () => { phone.events.TouchEnd({changedTouches:[point]}); await frame(); };
+}
+test('按住同意时邀约被换成另一份，松手不会接受新邀约', async t => {
+  const [a,b] = await pair(t);
+  await a.tap('home-一起下棋');
+  await b.reload();
+  const release = press(b,'home-同意开局');
+  await a.tap('withdraw-offer');
+  await a.tap('time-blitz');
+  await a.tap('home-一起下棋');
+  await b.reload();
+  await release();
+  assert.match(b.text, /同意开局/);
+  assert.ok(!b.app.room.game);
+});
+
+test('未变化的心跳不重绘，断线、恢复和邀约到达立即更新', async t => {
+  const [a,b] = await pair(t);
+  const view = b.app.view, paint = view.render.bind(view);
+  let count = 0;
+  view.render = app => { count++; paint(app); };
+  await b.reload();
+  await b.reload();
+  assert.equal(count,0);
+  b.events.NetworkStatusChange({isConnected:false});
+  assert.match(b.text,/重连|重新连接/);
+  await b.reload();
+  assert.doesNotMatch(b.text,/重连|重新连接/);
+  await a.tap('home-一起下棋');
+  await b.reload();
+  assert.match(b.text,/同意开局/);
+});
+
+test('同格细移只需一次放大绘制，松手不提交', async t => {
+  const [a] = await phones(t,1);
+  a.app.startLocal();
+  const view = a.app.view, paint = view.render.bind(view);
+  let count = 0;
+  view.render = app => { count++; paint(app); };
+  a.events.TouchStart({touches:[a.cell('H8')]});
+  const dest = a.cell('I8');
+  for (let n=0;n<500;n++) a.events.TouchMove({touches:[{...dest,x:dest.x+n%3}]});
+  a.events.TouchEnd({changedTouches:[dest]});
+  assert.equal(count,3);
+  assert.equal(a.app.currentGame().moves.length,0);
+  assert.match(a.text,/落在 I8/);
+});
+
+test('准备后换页，迟到的再战回执不能劫持棋谱', async t => {
+  const [a,b] = await pair(t);
+  await a.tap('time-slow');
+  await a.tap('home-一起下棋');
+  await b.reload();
+  await b.tap('home-同意开局');
+  await a.reload();
+  await b.reload();
+  await a.reload();
+  await b.reload();
+  const time = Date.now() + 3100;
+  t.mock.method(Date,'now',()=>time);
+  await a.reload();
+  await b.reload();
+  await a.reload();
+  assert.ok(!a.app.room.game.arrivals);
+  await a.app.act('resign',{game:a.app.room.game.id});
+  await b.reload();
+  await frame();
+  await b.app.setReady(b.app.room.nextRound,true);
+  const release = a.hold('rematchReady');
+  const sending = a.app.setReady(a.app.room.nextRound,true);
+  await frame();
+  a.app.go('archive');
+  release();
+  await sending;
+  assert.equal(a.app.page,'archive');
+  assert.ok(a.app.room.game);
+});
+
+test('较晚返回的同室快照缺版本或对局字段时，不得清掉已确认的邀约', async t => {
+  const [a,b] = await pair(t);
+  await a.tap('home-一起下棋');
+  await b.reload();
+  const id = b.app.room.offer.id;
+  for (const change of [
+    r => { delete r.revision; r.offer = null; },
+    r => { r.game = {moves:[]}; r.offer = null; },
+    r => { r.game = {id:'broken', moves:[null], turn:1, black:0}; r.offer = null; },
+    r => { r.nextRound = {after:'bad'}; r.offer = null; },
+  ]) {
+    b.network.send = async (data, next) => {
+      const reply = await next();
+      if (data.action === 'sync') change(reply.result);
+      return reply;
+    };
+    await b.reload();
+    assert.equal(b.app.room.offer?.id, id);
+    assert.ok(b.app.cloudError);
+  }
+  b.network.send = (_,next) => next();
+  await b.reload();
+  assert.equal(b.app.cloudError,'');
+});
+
+test('只发一次普通落子，遗漏回执时先显示待核对，再以同步恢复', async t => {
+  const [a,b] = await pair(t);
+  let now = Date.now();
+  t.mock.method(Date,'now',()=>now);
+  await a.tap('time-slow');
+  await a.tap('home-一起下棋');
+  await b.reload();
+  await b.tap('home-同意开局');
+  for (const p of [a,a,b]) await p.reload();
+  now += 3100;
+  for (const p of [a,b,a]) await p.reload();
+  const p = [a,b].find(c => c.app.room.game.turn === c.app.room.seat);
+  let writes = 0;
+  const release = p.hold('move');
+  p.network.send = async ({action},next) => {
+    if (action === 'move') { writes++; await next(); return null; }
+    return next();
+  };
+  await p.stone('H8');
+  await p.stone('H8');
+  assert.match(p.text,/H8.*同步|同步.*H8/);
+  await p.stone('H8');
+  assert.equal(p.app.room.game.moves.length,0);
+  await p.reload();
+  release();
+  await frame();
+  assert.equal(writes,1);
+  assert.equal(p.app.room.game.moves.length,1);
+  assert.equal(p.app.pendingMove,null);
+});
+
+test('同室版本顺序模型，枚举四个并发响应的全部到达顺序', () => {
+  const {accepts} = require('../minigame/js/room/room-connection');
+  const data = [2,4,3,4].map((revision,n)=>({revision,number:n+1,roomId:'one'}));
+  function walk(room, high, rest) {
+    if (!rest.length) {
+      assert.equal(room.revision,4);
+      assert.equal(room.number,4);
+      return;
+    }
+    for (const next of rest) {
+      const use = accepts(room,next,next.number,high);
+      const chosen = use ? next : room;
+      assert.ok(chosen.revision >= room.revision);
+      walk(chosen, use ? Math.max(next.number,high) : high, rest.filter(x=>x!==next));
+    }
+  }
+  walk({roomId:'one',revision:0},0,data);
+  assert.equal(accepts(data[3],{roomId:'two',revision:60},2,4),false);
+});
