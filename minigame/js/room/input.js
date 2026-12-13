@@ -35,12 +35,11 @@ function bindInput(app) {
     const point = app.view.point(event.touches[0]);
     const button = app.view.buttonAt(point);
     app.touch = { point, button, target: button && targetKey(app, button.id), scroll: app.view.scrollView, offset: app.view.scrollView ? app.scroll[app.view.scrollView.name] || 0 : 0, moved: false };
-    if (button && button.id === 'replay-track') {
+    if (button && ['replay-track','memory-track'].includes(button.id)) {
       app.touch.track = button;
-      const playing = app.playback;
       app.pauseReplay();
       seekAt(point.x, button);
-      if (playing) app.redraw();
+      app.redraw();
       return;
     }
     const cell = !button && app.view.boardPoint(point);
@@ -84,9 +83,14 @@ function bindInput(app) {
   }
 
   function seekAt(x, track) {
-    const count = app.record.moves.length;
+    const memory = track.id === 'memory-track';
+    const count = memory ? app.together.memory.frames.length : app.record.moves.length;
     const ply = Math.max(0, Math.min(count, Math.round((x - track.x) / track.w * count)));
-    if (app.ply !== ply || app.playback) app.setPly(ply);
+    if (memory) {
+      if (ply === app.together.index) return;
+      app.together.index = ply;
+      app.redraw();
+    } else if (app.ply !== ply) app.setPly(ply);
   }
 
   function touchMove(event) {
@@ -155,6 +159,7 @@ function bindInput(app) {
     }
     if (started && ended && started.track) {
       seekAt(app.view.point(ended).x, started.track);
+      app.redraw();
       return;
     }
     if (started && ended && started.levelDrag) {

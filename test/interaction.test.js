@@ -210,3 +210,75 @@ test('横向划过关卡可选关，竖向滚动不误换，未确认不开局',
   assert.equal(p.app.together.level,3);
   assert.equal(p.app.page,'playDetail');
 });
+
+test('收藏回执丢失，只读核对当前手数；没有写入时不能报成功', async t => {
+  const [a] = await pair(t);
+  await a.tap('resume-local');
+  await a.tap('mode-slow');
+  for (const pt of ['H8','H9','I8','I9','J8','J9','K8','K9','L8']) {
+    await a.stone(pt); await a.stone(pt);
+  }
+  await a.reload();
+  await a.tap('back');
+  await a.tap('tab-archive');
+  await a.tap(/^record-/);
+  let count = 0;
+  a.network.send = async ({action},next) => {
+    if (action !== 'favorite') return next();
+    if (!count++) await next();
+    return null;
+  };
+  const mark = async point => {
+    await a.stone(point);
+    await a.tap('replay-more');
+    await a.tap('sheet-1');
+    await a.answer();
+    await frame();
+  };
+  await mark('J8');
+  assert.match(a.text,/收藏.*5/);
+  assert.equal(count,1);
+  a.messages.length = 0;
+  await mark('H8');
+  assert.doesNotMatch(a.messages.join(''),/已收藏/);
+  assert.equal(a.app.record.saved,5);
+  assert.equal(count,2);
+});
+
+test('写到一半返回可继续，重启不在本机留下异地草稿', async t => {
+  const [a] = await pair(t);
+  for (const id of ['home-inbox','letter-draw','post-start']) await a.tap(id);
+  for (const point of ['A1','B2','C3','D4','E5','F6','G7']) await a.stone(point);
+  await a.tap('letter-main');
+  await a.answer(true,'夏天那片海');
+  await a.tap('back');
+  assert.equal(a.modals.length,0);
+  assert.match(a.text,/草稿/);
+  assert.doesNotMatch(a.text,/夏天那片海/);
+  await a.tap('letter-draw');
+  await a.tap('post-start');
+  assert.match(a.text,/夏天那片海/);
+  await a.tap('back');
+  await a.restart(null, saved => assert.doesNotMatch(JSON.stringify(saved),/夏天那片海/));
+  await a.tap('home-inbox');
+  assert.doesNotMatch(a.text,/草稿/);
+});
+
+test('回忆能拖到任一帧，取消触控后不再跟手', async t => {
+  const [a] = await phones(t,1);
+  for (const id of ['open-plays','scope-local','play-bridge','begin-play']) await a.tap(id);
+  for (const point of ['F5','E4']) {
+    await a.stone(point);
+    await a.tap('duet-confirm');
+  }
+  await a.tap('duet-replay');
+  const bar = a.app.view.buttons.find(b=>b.id==='memory-track');
+  assert.ok(bar);
+  const at = fraction => ({x:bar.x+bar.w*fraction,y:bar.y+bar.h/2});
+  await a.gesture(at(1),at(.5));
+  assert.equal(a.app.together.index,1);
+  a.events.TouchStart({touches:[at(0)]});
+  a.events.TouchCancel();
+  a.events.TouchEnd({changedTouches:[at(1)]});
+  assert.equal(a.app.together.index,0);
+});

@@ -49,21 +49,9 @@ function mailbox(v, p) {
     () => (p.local || a.room.access === 'bound' ? p.history() : a.openPair('mailbox')),
     'flat'
   );
-  const switchY = y + 52,
-    width = (w - 8) / 2;
-  ['异地寄信', '同屏传递'].forEach((label, i) => {
-    const on = Boolean(i) === p.local;
-    v.button(
-      i ? 'box-local' : 'box-remote',
-      label,
-      x + i * (width + 8),
-      switchY,
-      width,
-      45,
-      () => p.box(Boolean(i), p.back),
-      on ? 'primary' : 'quiet'
-    );
-  });
+  const switchY = y + 52;
+  v.segments('box-', [['remote','异地寄信'],['local','同屏传递']], p.local ? 'local' : 'remote',
+    x, switchY, w, key => p.box(key === 'local', p.back));
   const top = switchY + 56,
     h = shortScreen ? 69 : 89;
   const before = shortScreen ? 67 : 88;
@@ -78,7 +66,7 @@ function mailbox(v, p) {
       v.icon('next', x + w - 18, top + (before - 7) / 2);
       v.hit('mail-check', x, top, w, before - 7, () => a.refresh());
     } else if (m) {
-      v.rect(x, top, w, before - 7, C.tint, 15, C.line);
+      v.rect(x, top, w, before - 7, a.pressed === 'mail-current' ? C.active : C.tint, C.radius.panel);
       envelope(v, x + 31, top + (before - 7) / 2, 18, mailOrder.indexOf(m.kind));
       v.text(R.info(m.kind).name, x + 62, top + (before - 7) / 2 - 11, 17, { title: true, weight: 640 });
       v.text(mailState(p, m), x + 62, top + (before - 7) / 2 + 13, 12, { color: C.deepJade, width: w - 92 });
@@ -86,11 +74,12 @@ function mailbox(v, p) {
       v.hit('mail-current', x, top, w, before - 7, () => p.open(m));
     } else {
       const link = !p.local && a.room.access !== 'bound';
-      const title = link ? '先配对，再给 TA 寄信' : p.local ? '两个人，一部手机' : '不用等 TA 在线';
-      const detail = link
+      const draft = mailOrder.some(k => p.draft(k));
+      const title = draft ? '有一封信还没写完' : link ? '先配对，再给 TA 寄信' : p.local ? '两个人，一部手机' : '不用等 TA 在线';
+      const detail = draft ? '草稿仅保留到这次关闭小游戏' : link
         ? '也可以切到同屏，轮流玩'
         : p.local
-          ? '到交接页再换手，别偷看哦'
+          ? '看到交接页再把手机递给对方'
           : '想起 TA 就写一封，等有空再回';
       v.rect(x, top, w, before - 7, '#f9f5e5', 14, '#dcccab');
       v.text(title, x + 15, top + (before - 7) / 2 - 11, 16, { weight: 630 });
@@ -98,7 +87,7 @@ function mailbox(v, p) {
       if (link) {
         v.icon('next', x + w - 18, top + (before - 7) / 2);
         v.hit('mail-pair', x, top, w, before - 7, () => a.openPair('mailbox'));
-      } else v.icon('heart', x + w - 25, top + (before - 7) / 2, gold, 1.15);
+      }
     }
     mailOrder.forEach((kind, i) => {
       const item = R.info(kind),
@@ -139,7 +128,7 @@ function post(v, p) {
   const active = m && !m.ended;
   v.scroll('post', y, bottom, top + 217, () => {
     const h = top - y - 13;
-    v.rect(x, y, w, h, C.surface, 17, C.line);
+    v.rect(x, y, w, h, C.base, C.radius.panel);
     envelope(v, v.w / 2, y + h * 0.39, shortScreen ? 42 : 57, mailOrder.indexOf(p.kind));
     v.text(selected.headline, v.w / 2, y + h * 0.81, shortScreen ? 15 : 17, {
       ...centered,
@@ -224,7 +213,7 @@ function postList(v, p) {
       );
     });
     const bottom = top + head + rows.length * 60 + 9;
-    if (p.error) v.button('post-retry', p.error, x, bottom, w, 47, () => (pick ? p.pickRecords() : p.history()));
+    if (p.error) v.button('post-retry', p.error, x, bottom, w, 47, () => (pick ? p.pickRecords(!!p.records.length) : p.history()));
     else if (p.loading) v.text('正在打开…', x, bottom + 20, 13, { color: C.mute });
     else if (pick && p.more) v.button('post-more', '更多旧谱', x, bottom, w, 46, () => p.pickRecords(true));
     else if (!rows.length)
@@ -326,7 +315,7 @@ function prompt(p, g) {
 function mainLabel(p, g) {
   if (g.ended) return '回到信箱';
   if (p.disconnected) return '重新连接';
-  if (p.busy) return '正在送达…';
+  if (p.busy) return p.loading ? '正在拆信…' : Date.now()-p.app.sentAt >= C.motion.slow ? '正在核对…' : '正在寄出…';
   if (p.conflict) return '先看来信';
   if (!p.mine) return '微信提醒 TA';
   if (g.stage === 'reveal') return '选走法';
@@ -402,7 +391,7 @@ function letter(v, p) {
   const top = y + base + clamp((available - size - base - 104) * 0.18, 0, 32);
   const left = (v.w - size) / 2;
   const start = ty + (h - body) / 2;
-  v.rect(margin, ty, v.w - margin * 2, h, C.surface, 15, C.line);
+  v.rect(margin, ty, v.w - margin * 2, h, C.base, C.radius.panel);
   heading.forEach((part, n) =>
     v.text(part, mid, start + (n + 0.5) * lead, titleSize, {
       ...centered,
@@ -456,7 +445,7 @@ function letter(v, p) {
   const x = 15,
     w = v.w - 30,
     side = clamp(w * 0.215, 60, 80);
-  const answer = g.stage === 'answer' && p.mine;
+  const answer = g.stage === 'answer' && p.mine && !p.busy;
   const edit = p.texts.length > 0;
   const status =
     p.disconnected && !g.ended
@@ -490,7 +479,7 @@ function letter(v, p) {
         x + index * (width + 10),
         foot - 2,
         width,
-        42,
+        44,
         () => {
           p.answer = yes;
           a.redraw();
@@ -535,7 +524,7 @@ function letter(v, p) {
     by,
     side,
     47,
-    edit ? () => p.editText() : p.selected.length ? clear : () => p.info()
+    p.busy ? null : edit ? () => p.editText() : p.selected.length ? clear : () => p.info()
   );
   v.button(
     'letter-main',

@@ -269,7 +269,7 @@ class RoomApp {
   }
 
   pulseStone() {
-    if (!this.visible || this.page !== 'game' || typeof requestAnimationFrame !== 'function') return;
+    if (this.storage.motion === false || !this.visible || this.page !== 'game' || typeof requestAnimationFrame !== 'function') return;
     const start = Date.now(), current = this.stillHere();
     const tick = () => {
       if (this.pulseFrame !== tick) return;
@@ -930,6 +930,19 @@ class RoomApp {
     }, '选个称呼');
   }
 
+  async reconnect() {
+    const current = this.stillHere();
+    if (this.refreshing) return this.toast('正在同步棋室');
+    await this.refresh();
+    if (current()) this.toast(this.cloudError ? '还没连上，请稍后重试' : '棋室已同步');
+  }
+
+  toggleMotion() {
+    try { this.saveStorage({ ...this.storage, motion: this.storage.motion === false }); }
+    catch (error) { this.toast(errorText(error)); }
+    this.redraw();
+  }
+
   toggleFeedback() {
     try { this.saveStorage({ ...this.storage, feedback: !this.storage.feedback }); }
     catch (error) { this.toast(errorText(error)); }
@@ -1270,6 +1283,7 @@ class RoomApp {
   }
 
   async loadHistory(more = false) {
+    if (more && this.historyLoading) return;
     const number = ++this.historyRequest;
     this.historyLoading = true;
     const days = this.range, mode = this.archiveMode;
@@ -1281,6 +1295,7 @@ class RoomApp {
       this.historyFilter = filter;
     }
     this.historyFailure = false;
+    if (this.page === 'archive') this.redraw();
     let data = emptyHistory();
     let fetched = false;
     const offset = more ? this.historyOffset || 0 : 0;
@@ -1344,7 +1359,6 @@ class RoomApp {
     if (this.archiveMode === mode) return;
     this.archiveMode = mode;
     this.scroll.archive = 0;
-    this.redraw();
     this.loadHistory();
   }
 

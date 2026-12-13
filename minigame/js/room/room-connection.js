@@ -69,6 +69,9 @@ function complete(data, result) {
   if (action === 'history') return result.history && Array.isArray(result.history.items) && result.history.stats;
   if (action === 'record')
     return result.record && result.record.id === data.id && Array.isArray(result.record.moves);
+  if ((action === 'favorite' || action === 'pick') &&
+      (!result.record || result.record.id !== data.id || !Array.isArray(result.record.moves) ||
+       !twoSeats(result.record.picks))) return false;
   if (action === 'away') return result.ok;
   if (result.access === 'locked') return action === 'sync';
   if (!['owner', 'bound', 'waiting'].includes(result.access)) return false;
@@ -113,7 +116,11 @@ async function send(platform, data, verify, mayRetry) {
     if (readable(result.error)) throw unavailable(data, result.error) || new Error(result.error);
   }
   if (mayRetry && mayRetry()) return send(platform, data);
-  if (verify && (await verify())) throw Error('暂未核对到这次操作，请刷新后重试');
+  if (verify) {
+    const checked = await verify();
+    if (checked && checked.record) return { result: checked };
+    if (checked) throw Error('暂未核对到这次操作，请刷新后重试');
+  }
   throw Error('网络不稳，暂未收到棋室确认');
 }
 // Some v4 responses (card preview, expired offers, waiting for a PIN)
@@ -173,7 +180,12 @@ async function exchange(app, data, sync, sent) {
   }));
   let active = true;
   const canVerify = () => active && app.visible && data.expectedRoom === app.room.roomId;
-  const verify = pending || data.commandId || action === 'duetMove' ? async () => {
+  const mark = action === 'favorite' || action === 'pick';
+  const verify = mark ? async () => {
+    if (!canVerify()) return;
+    const result = await app.request('record', { id: data.id });
+    if (canVerify()) return { record: result.record };
+  } : pending || data.commandId || action === 'duetMove' ? async () => {
     if (!canVerify()) return;
     clearTimeout(check);
     // A read that started before this write may still reflect the old room.

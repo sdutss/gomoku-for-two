@@ -55,6 +55,15 @@ class Letters {
     const draft = this.drafts[kind];
     return draft && draft.roomId === this.app.room.roomId ? draft : null;
   }
+  keepDraft() {
+    const g = this.g;
+    if (!g || this.local || !this.fresh || this.sending || this.app.room.access !== 'bound') return false;
+    if (!this.texts.length && !this.selected.length) return false;
+    this.drafts[g.kind] = {
+      roomId: this.app.room.roomId, selected: this.selected.slice(), texts: this.texts.slice(),
+    };
+    return true;
+  }
   readFirst() {
     const a = this.app,
       m = this.conflict,
@@ -62,13 +71,7 @@ class Letters {
     if (!m || !g) return;
     const read = () => {
       if (this.g !== g || a.page !== 'letter' || !this.conflict || this.conflict.id !== m.id) return;
-      if (this.texts.length || this.selected.length) {
-        this.drafts[g.kind] = {
-          roomId: a.room.roomId,
-          selected: this.selected.slice(),
-          texts: this.texts.slice(),
-        };
-      }
+      this.keepDraft();
       this.open(m);
     };
     if (!this.texts.length && !this.selected.length) return read();
@@ -339,7 +342,7 @@ class Letters {
   }
   editText() {
     const g = this.g;
-    if (!g || !this.mine) return;
+    if (!g || !this.mine || this.busy) return;
     if (g.kind !== 'note' || this.texts.length < 2) return this.input();
     this.app.sheet(
       this.selected.map((i) => '修改 ' + coordinate(g, i) + ' 的话'),
@@ -517,6 +520,10 @@ class Letters {
     };
     if (this.selected.length || this.texts.length || this.answer !== null) {
       if (this.conflict) return this.readFirst();
+      if (this.keepDraft()) {
+        go();
+        return a.toast('草稿已暂存，关闭小游戏后清除');
+      }
       a.modal('放弃这次修改？', '还没寄出的选点和文字会清空，已寄出的信会保留。', go, '放弃');
     } else go();
   }
@@ -528,8 +535,14 @@ class Letters {
       if (g.kind === 'note' && g.pages.length) options.push(['读一读之前的信', () => this.readStory()]);
       if ((g.kind === 'draw' && g.question) || g.guesses) options.push(['看完整对话', () => this.readStory()]);
       if (!this.local && !this.fresh && !g.ended) options.push(['微信提醒另一半', () => this.share()]);
-      if (this.texts.length) options.push(['修改文字', () => this.editText()]);
+      if (!this.busy && this.texts.length) options.push(['修改文字', () => this.editText()]);
     }
+    if (this.fresh && !this.local && !this.busy && (this.texts.length || this.selected.length))
+      options.push(['丢弃草稿', () => a.modal('丢弃这封草稿？', '这次的选点和文字会清空。', () => {
+        if (this.g !== g || !this.fresh || this.busy) return;
+        this.clear();
+        this.leave();
+      }, '丢弃')]);
     if (!this.fresh && g && !g.ended) options.push(['结束这封信', () => this.close(g)]);
     options.push(['回到信箱', () => this.leave()]);
     a.sheet(
@@ -553,6 +566,7 @@ class Letters {
     );
   }
   async pickRecords(more = false) {
+    if (more && this.loading) return;
     const a = this.app;
     if (!more) {
       this.records = [];
@@ -589,7 +603,7 @@ class Letters {
         ).values(),
       ];
     } catch (e) {
-      if (nav === a.navigationVersion) this.error = '没连上棋室，点这里再试';
+      if (nav === a.navigationVersion && token === this.reading) this.error = '没连上棋室，点这里再试';
     } finally {
       if (nav === a.navigationVersion && token === this.reading) {
         this.loading = false;

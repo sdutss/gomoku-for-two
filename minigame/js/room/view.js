@@ -148,7 +148,7 @@ class CanvasView {
   press(id, x, y, w, h, draw) {
     const ctx = this.ctx;
     ctx.save();
-    if (this.app.pressed === id) {
+    if (this.app.pressed === id && this.app.storage.motion !== false) {
       ctx.translate(x + w / 2, y + h / 2);
       ctx.scale(.975, .975);
       ctx.translate(-x - w / 2, -y - h / 2);
@@ -489,32 +489,44 @@ class CanvasView {
   }
 
   settings() {
-    const app = this.app;
-    this.pageTitle('我们的棋室', () => app.go('home'));
-    const y = this.top + 57, x = 23, w = this.w - x * 2;
-    const { access, seat } = app.room;
-    const canEdit = ['owner', 'bound'].includes(access);
-    this.scroll('settings', y, this.bottom, y + 481 + (canEdit ? 60 : 0), () => {
-      this.couple(x, y, w, 160, app.names, app.presenceText());
-      let rowY = y + 181;
-      if (access !== 'bound') {
-        this.row('settings-pair', x, rowY, w, '双人配对', '绑定后可联机、同步共同棋谱', () => app.openPair('settings'), '',
-          (left, center) => this.icon('pair', left, center));
-        rowY += 60;
+    const a = this.app, {access,seat} = a.room;
+    const x = palette.inset, y = this.top + 52, w = this.w - x*2;
+    this.pageTitle('我们的棋室', () => a.go('home'));
+    const bound = access === 'bound', edit = bound || access === 'owner';
+    const head = this.bottom - y < 510 ? 136 : 175;
+    const rows = y + head + 10;
+    const switches = rows + (bound ? 0 : 60) + (edit ? 60 : 0);
+    const options = [
+      ['feedback','落子轻震', () => a.toggleFeedback()],
+      ['sound','落子声', () => a.toggleAudio('sound')],
+      ['music','棋室配乐', () => a.toggleAudio('music')],
+      ['motion','落子动效', () => a.toggleMotion()],
+    ];
+    const end = switches + options.length*50;
+    this.scroll('settings', y, this.bottom, end + (bound ? 140 : 70), () => {
+      this.couple(x,y,w,head,a.names,a.presenceText());
+      if (!bound) this.row('settings-pair',x,rows,w,'双人配对',
+        access === 'waiting' ? '查看核对码和申请进度' : '配对后可异地下棋、寄信', () => a.openPair('settings'));
+      if (edit) this.row('settings-name',x,switches-60,w,'我的称呼',a.names[seat],() => a.editName());
+      options.forEach(([key,label,toggle], i) => {
+        const top = switches+i*50, id = 'settings-'+key;
+        const on = key === 'motion' ? a.storage.motion !== false : !!a.storage[key];
+        if (a.pressed === id) this.rect(x-5,top+1,w+10,48,palette.tint,10);
+        this.text(label,x+2,top+25,15,{weight:580});
+        this.text(on ? '已开启' : '已关闭',x+w-56,top+25,12,{align:'right',color:palette.mute});
+        this.rect(x+w-44,top+13,44,24,on ? palette.jade : palette.mute,12);
+        this.circle(x+w-(on ? 12 : 32),top+25,9,palette.surface);
+        this.hit(id,x,top,w,50,toggle);
+      });
+      this.line(x,end,x+w,end);
+      this.row('settings-refresh',x,end,w,'刷新连接',a.cloudError ? '连接中断，点这里重试' :
+        a.roundTrip > 0 ? '上次同步用时 ' + (a.roundTrip >= 1000 ? (a.roundTrip / 1000).toFixed(1) + ' 秒' :
+        a.roundTrip + ' 毫秒') : '更新在线状态', () => a.reconnect());
+      if (bound) {
+        this.text('解除配对',x+2,end+97,15,{weight:600,color:palette.alert});
+        this.icon('next',x+w-6,end+97,palette.alert);
+        this.hit('unbind',x,end+68,w,58,()=>a.confirmUnbind());
       }
-      if (canEdit) {
-        this.row('settings-name', x, rowY, w, '我的情侣昵称', app.names[seat], () => app.editName());
-        rowY += 60;
-      }
-      this.row('settings-feedback', x, rowY, w, '落子轻震', '确认落子时提供触感', () => app.toggleFeedback(),
-        app.storage.feedback ? '已开启' : '已关闭');
-      this.row('settings-sound', x, rowY + 60, w, '落子声', '棋子落盘时轻响一声', () => app.toggleAudio('sound'),
-        app.storage.sound ? '已开启' : '已关闭');
-      this.row('settings-music', x, rowY + 120, w, '棋室配乐', '对局时播放轻柔的拨弦旋律', () => app.toggleAudio('music'),
-        app.storage.music ? '已开启' : '已关闭');
-      if (access === 'bound') this.row('unbind', x, rowY + 240, w, '解除配对', '与' + app.partnerName + '解除棋室绑定', () => app.confirmUnbind());
-      this.row('settings-refresh', x, rowY + 180, w, '刷新连接', app.cloudError ? '连接中断，点这里再试一次' :
-        app.roundTrip > 0 ? '上次同步用时 ' + (app.roundTrip >= 1000 ? (app.roundTrip / 1000).toFixed(1) + ' 秒' : app.roundTrip + ' 毫秒') : '更新棋室和在线状态', () => app.refresh());
     });
   }
 
@@ -842,16 +854,15 @@ class CanvasView {
 
   archive() {
     const app = this.app;
-    this.pageTitle('我们的棋谱', null, 100);
-    if (app.historyFailure) this.button('history-retry', '重试', this.w - 84, this.top - 4, 66, 44, () => app.loadHistory());
-    else this.button('together-memories','双人回忆',this.w-121,this.top-4,108,44,()=>app.together.memories(),'quiet','heart');
+    this.pageTitle('我们的棋谱', null, 106);
+    this.button('together-memories','双人回忆',this.w-121,this.top-4,108,44,()=>app.together.memories(),'quiet','heart');
     const y = this.top + 51, x = 22, w = this.w - 2 * x;
     const { items, stats, more } = app.history;
     const seat = app.room.seat === 1 ? 1 : 0;
     const practice = app.archiveMode === 'practice';
     const recent = (app.history.recent || items).filter(row => row.source !== 'practice' && (row.winner === 0 || row.winner === 1)).slice(0, 8).reverse();
     const compact = this.bottom - y < 560;
-    const chartY = y + 57;
+    const chartY = y + 57 + (app.historyFailure ? 52 : 0);
     const chart = !practice && (stats.total || stats.draws || stats.wins.some(Boolean));
     const trendY = chart ? chartY + (compact && !app.showChart ? 82 : 151) : chartY + 7;
     const listY = !practice && recent.length ? trendY + 74 : trendY;
@@ -869,6 +880,8 @@ class CanvasView {
       return { row, top, header };
     });
     this.scroll('archive', y, this.bottom - 56, cursor + (more ? 60 : !items.length ? 240 : 12), () => {
+      if (app.historyFailure) this.button('history-retry', items.length ? '保留上次棋谱，点此重试' : '未连上棋室，重新加载',
+        x,y+51,w,44,() => app.loadHistory());
       const filters = [[0, '全部时间'], [7, '近 7 天'], [30, '近 30 天']];
       const types = [['all', '全部对局'], ['remote', '异地对弈'], ['local', '同屏对弈'], ['practice', '双人练习']];
       const filter = (id, title, rows, current, left, choose) => {
@@ -925,7 +938,7 @@ class CanvasView {
         const mid = this.w/2;
         this.board(mid-46,listY+36,92,{moves:[{i:111,color:1},{i:127,color:2},{i:96,color:1},{i:128,color:2},{i:112,color:1}]});
         this.text(message,mid,listY+156,14,{color:palette.mute,align:'center',width:w});
-        if (!app.historyLoading) this.button('empty-archive',app.historyFailure ? '再连一次' : filterActive ? '查看全部对局' : '去棋室下棋',
+        if (!app.historyLoading && !app.historyFailure) this.button('empty-archive',app.historyFailure ? '再连一次' : filterActive ? '查看全部对局' : '去棋室下棋',
           x+22,listY+183,w-44,46,()=> {
             if (app.historyFailure) app.loadHistory();
             else if (filterActive) { app.range=0; app.archiveMode='all'; app.scroll.archive=0; app.loadHistory(); }
@@ -951,9 +964,17 @@ class CanvasView {
         });
         this.hit(id, x, top, w, 55, () => app.openRecord(row.id, 'replay'));
       });
-      if (more) this.button('more', '加载更多', x, cursor + 4, w, 45, () => app.loadHistory(true));
+      if (more) this.button('more', app.historyLoading ? '正在加载…' : '加载更多', x, cursor + 4, w, 45, app.historyLoading ? null : () => app.loadHistory(true));
     });
     this.tabs('archive');
+  }
+
+  timeline(id, x, cy, w, value, total) {
+    const progress = total ? value / total : 0;
+    this.rect(x, cy-1.5, w, 3, palette.line, 1.5);
+    if (progress) this.rect(x, cy-1.5, w*progress, 3, palette.jade, 1.5);
+    this.circle(x+w*progress, cy, this.app.touch && this.app.touch.track ? 8 : 6, palette.jade, palette.ivory, 1.5);
+    if (total) this.hit(id, x, cy-22, w, 44, () => {});
   }
 
   record() {
@@ -1017,14 +1038,10 @@ class CanvasView {
     this.text(app.ply + ' / ' + full, area.x + 1, foot + 13, 12, { color: palette.mute, width: 71 });
     const tx = area.x + 74;
     const trackWidth = width - 79;
-    const progress = full ? app.ply / full : 0;
-    this.rect(tx, foot + 12, trackWidth, 3, palette.line, 1);
-    if (progress) this.rect(tx, foot + 12, trackWidth * progress, 3, palette.jade, 1);
-    this.circle(tx + trackWidth * progress, foot + 13.5, 6, palette.jade);
-    if (full) this.hit('replay-track', tx, foot - 8, trackWidth, 39, () => {});
+    this.timeline('replay-track', tx, foot+9, trackWidth, app.ply, full);
     const step = Math.min(85, Math.floor((width - 2*gap) * .29)), right = area.x + width - step;
     const jump = n => { app.pauseReplay(); app.setPly(n); };
-    this.hit('replay-reset',area.x,foot-8,70,39,() => jump(0));
+    this.hit('replay-reset',area.x,foot-13,70,44,() => jump(0));
     this.button('replay-prev','上一手',area.x,foot+31,step,45,app.ply>0?()=>jump(app.ply-1):null);
     this.button('replay-toggle', app.playback ? '暂停' : app.ply === full ? '重新播放' : app.ply ? '继续播放' : '播放',
       area.x + step + gap, foot + 31, width - 2 * (step + gap), 45, full ? () => app.toggleReplay() : null, 'primary');

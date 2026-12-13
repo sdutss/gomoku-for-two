@@ -785,7 +785,7 @@ function memories(v, p) {
         color: C.mute,
         width: w,
       });
-    if (!p.diary.length && !p.loading) {
+    if (!p.diary.length && !p.loading && !p.error) {
       v.text('下完一局，就有了第一份回忆', v.w / 2, list + 42, 16, { ...center, title: true, weight: 620 });
       v.button('empty-plays', '去一起玩', x, list + 87, w, 48, () => p.showHub(), 'primary');
     }
@@ -852,7 +852,9 @@ function memory(v, p) {
     p.index === 0
       ? '开局'
       : (frame.at || []).map(P.loc).join('、') + (frame.gone >= 0 ? ' · 移走 ' + P.loc(frame.gone) : '');
-  v.text(info, left + 3, y + 17, 14, { weight: 580, width: size - 109 });
+  const track = Math.max(78, size * .37);
+  v.text(info, left + 3, y + 17, 13, { weight: 580, width: size - track - 79 });
+  v.timeline('memory-track', left+size-track-68, y+17, track, p.index, g.frames.length);
   v.text(p.index + ' / ' + g.frames.length, left + size - 3, y + 17, 13, { align: 'right', color: C.mute });
   const w = (size - 16) / 3;
   const seek = (index) => {

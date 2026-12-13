@@ -26,6 +26,10 @@ class PairReplay {
     const mine = a.room.seat;
     const picks = g.picks || [];
     if (!this.shared) return saved;
+    if (this.pending && this.pending.id === g.id && a.busy) {
+      const { pick, ply } = this.pending;
+      return (pick ? '正在核对选择' : '正在核对收藏') + ' · ' + plyName(ply);
+    }
     const reveal =
       this.revealed &&
       (picks[0] === picks[1]
@@ -48,7 +52,7 @@ class PairReplay {
     const nav = a.navigationVersion;
     try {
       const next = (await a.request('record', { id: g.id })).record;
-      if (nav === a.navigationVersion && a.record === g && next && next.id === g.id) {
+      if (nav === a.navigationVersion && a.record === g && next && next.id === g.id && (next.markVersion || 0) >= mark.version) {
         a.record = next;
         a.redraw();
       }
@@ -119,13 +123,17 @@ class PairReplay {
       prompt,
       () => {
         if (nav !== a.navigationVersion || !this.shared || a.record.id !== g.id) return;
+        if (a.busy) return;
+        this.pending = { id:g.id, pick, ply };
         a.act(action, { id: g.id, ply }, (res) => {
           if (nav !== a.navigationVersion || !a.record || a.record.id !== g.id) return;
           if (res.record && (res.record.markVersion || 0) >= (a.record.markVersion || 0)) a.record = res.record;
-          else this.update();
+          const latest = a.record;
+          const chosen = pick ? latest.picks && latest.picks[a.room.seat] : latest.saved;
+          if (chosen !== ply) return a.toast('这一手还没确认，请核对棋谱后再试');
           if (!pick) a.toast('已收藏' + plyName(ply));
           else a.toast(this.revealed ? '两个人都选好了' : '已选好，等另一半揭晓');
-        });
+        }).finally(() => { this.pending = null; });
       },
       pick ? '选好了' : '收藏'
     );
