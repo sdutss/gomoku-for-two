@@ -1,0 +1,37 @@
+# Each developer supplies a WeChat game and a CloudBase environment.
+/project.config.json
+/project.private.config.json
+/minigame/js/config.js
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.local.json
+
+# This checkout's handoff and agent notes remain local.
+/DEVLOG.local.jsonl
+/.local/
+/AGENTS.md
+/CLAUDE.md
+/.scratch/
+/.codex/
+/.claude/
+/.agents/
+
+# Generated files, local dependencies, credentials and machine state.
+node_modules/
+miniprogram_npm/
+cloudfunctionRoot.local/
+coverage/
+output/
+*.log
+*.zip
+*.tgz
+*.bak
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

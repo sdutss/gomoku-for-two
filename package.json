@@ -1,0 +1,15 @@
+{
+  "name": "gomoku-for-two",
+  "private": true,
+  "description": "五子有你 · 为异地情侣设计的微信五子棋小游戏",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.cjs",
+    "pretest": "node scripts/setup.cjs",
+    "test": "node --test test/*.test.js",
+    "check:config": "node scripts/setup.cjs --check",
+    "check:pair": "node scripts/verify-pair.cjs"
+  }
+}
