@@ -2,6 +2,7 @@ const { SIZE, modes, modeFor } = require('./rules');
 const { levels, levelFor } = require('./computer');
 const togetherUI = require('./together-view');
 const palette = require('./palette');
+const lobby = require('./lobby-view');
 const letterUI = require('./letters-view');
 const pointLabel = i => String.fromCharCode(65 + i % SIZE) + (Math.floor(i / SIZE) + 1);
 const localLabel = { local: '同屏', remote: '双手机', practice: '练习' };
@@ -166,7 +167,12 @@ class CanvasView {
     ctx.lineWidth = 1.55;
     ctx.strokeStyle = color;
     ctx.beginPath();
-    if (name === 'back' || name === 'next') {
+    if (name === 'grid') {
+      for (const d of [-3, 3]) {
+        ctx.moveTo(-8,d); ctx.lineTo(8,d);
+        ctx.moveTo(d,-8); ctx.lineTo(d,8);
+      }
+    } else if (name === 'back' || name === 'next') {
       const side = name === 'back' ? 1 : -1;
       ctx.moveTo(2.5 * side, -4.5); ctx.lineTo(-2 * side, 0); ctx.lineTo(2.5 * side, 4.5);
     } else if (name === 'computer') {
@@ -224,13 +230,19 @@ class CanvasView {
     this.hit(id, x, y, w, h, action);
   }
 
-  choice(id, label, x, y, w, selected, action) {
-    const fill = selected ? palette.jade : this.app.pressed === id ? palette.tint : palette.surface;
-    this.rect(x, y + 2, w, 40, fill, 9, selected ? '#b09151' : palette.line);
-    this.text(label, x + w / 2 - (selected ? 6 : 0), y + 22, 13,
-      { align: 'center', color: selected ? palette.ivory : palette.ink, weight: 600, width: w - (selected ? 20 : 8) });
-    if (selected) this.icon('check', x + w - 10, y + 22, palette.ivory, .68);
-    this.hit(id, x, y, w, 44, action);
+  segments(prefix, items, current, x, y, w, choose) {
+    const cell = w / items.length;
+    this.rect(x, y, w, palette.hit, palette.tint, palette.radius.control);
+    items.forEach(([key,label], i) => {
+      const left = x + i * cell, id = prefix + key;
+      const selected = key === current;
+      if (selected || this.app.pressed === id)
+        this.rect(left + 3, y + 3, cell - 6, 38, selected ? palette.jade : palette.surface, 8);
+      this.text(label, left + cell/2, y+22, cell < 80 ? 13 : 14, {
+        align:'center', weight:selected ? 640 : 480, width:cell-9, color:selected ? palette.ivory : palette.ink,
+      });
+      this.hit(id, left, y, cell, palette.hit, () => choose(key));
+    });
   }
 
   stone(x, y, r, color, opacity = 1) {
@@ -356,7 +368,7 @@ class CanvasView {
       });
       this.hit('back', 12, y - 5, 43, 44, back);
       this.text(title, 63, y + 17, 24, { weight: 650, title: true, width: this.w - reserve - 78 });
-    } else this.text(title, 23, y + 17, 30, { weight: 650, title: true, width: this.w - 46 });
+    } else this.text(title, palette.inset, y + 17, palette.type.title, { weight: 650, title: true, width: this.w - 40 - reserve });
   }
 
   tabs(current) {
@@ -364,14 +376,19 @@ class CanvasView {
     const margin = 23;
     this.rect(0, y - 3, this.w, this.height - y + 3, palette.base);
     this.line(margin, y - 3, this.w - margin, y - 3);
-    [['棋室', 'home', 'pair'], ['一起玩', 'plays', 'heart'], ['棋谱', 'archive', 'book']].forEach(([label, page, glyph], i) => {
+    [['棋室', 'home', 'pair'], ['一起玩', 'plays', 'grid'], ['棋谱', 'archive', 'book']].forEach(([label, page, glyph], i) => {
       const width = (this.w - margin * 2) / 3;
       const x = margin + i * width;
       const id = 'tab-' + page;
       const selected = current === page;
       const color = selected ? palette.jade : palette.mute;
       this.press(id, x, y, width, 49, () => {
-        if (selected || this.app.pressed === id) this.rect(x + width / 2 - 21, y + 4, 42, 27, palette.tint, 12);
+        if (this.app.pressed === id) this.rect(x + 5, y + 2, width - 10, 47, palette.tint, 10);
+        if (selected) this.rect(x + width / 2 - 16, y-4, 32, 3, palette.jade, 1.5);
+        const r = this.app.room;
+        if (page === 'home' && !selected && (r.applicant || r.offer && r.offer.by !== r.seat ||
+          r.game && (r.game.arrivals || r.game.turn === r.seat) || this.app.letters.homeMail))
+          this.circle(x+width/2+12, y+9, 3.5, palette.alert);
         this.icon(glyph, x + width / 2, y + 17, color);
         this.text(label, x + width / 2, y + 43, 12, { align: 'center', color, weight: selected ? 620 : 400 });
       });
@@ -452,107 +469,6 @@ class CanvasView {
       statusY, 2.8, palette.ochre);
     ctx.restore();
   }
-
-  homeSeats(y, height) {
-    const app = this.app, ctx = this.ctx;
-    const art = this.art || {};
-    const middle = this.w / 2;
-    if (art.lakeside) {
-      ctx.drawImage(art.lakeside, 0, y, this.w, height);
-      const wash = ctx.createLinearGradient(0, y, 0, y + height);
-      wash.addColorStop(0, 'rgba(237,241,231,.7)');
-      wash.addColorStop(.22, 'rgba(245,244,233,0)');
-      wash.addColorStop(.76, 'rgba(245,244,233,0)');
-      wash.addColorStop(1, palette.paper);
-      ctx.fillStyle = wash;
-      ctx.fillRect(0, y, this.w, height);
-    }
-    this.text('五子有你', middle, y + 27, 33, { align: 'center', title: true, weight: 640 });
-    this.button('settings', '设置', this.w - 66, y + 4, 55, 44, () => app.go('settings'), 'flat');
-    const centerY = y + height * (height < 170 ? .49 : .51);
-    const table = Math.min(this.w * .40, height * .72);
-    if (art['celadon-table']) ctx.drawImage(art['celadon-table'], middle - table / 2, centerY - table * .34, table, table * .82);
-    const portrait = Math.min(66, this.w * .16, height * .28);
-    app.names.forEach((name, seat) => {
-      const x = this.w * (seat ? .82 : .18);
-      const empty = seat === 1 && app.room.access === 'owner';
-      if (empty) {
-        this.circle(x, centerY, portrait / 2, palette.surface, palette.line);
-        this.icon('heart', x, centerY, palette.ochre);
-      } else this.avatar(x, centerY, name, seat, portrait);
-      const label = name === app.names[1 - seat] && seat === app.room.seat ? name + '（我）' : name;
-      this.text(empty ? '为 TA 留座' : label, x, centerY + portrait / 2 + 17, 16,
-        { title: true, weight: 600, align: 'center', width: this.w * .32 });
-    });
-    this.text(app.cloudError ? '联系不上棋室 · 点此重连' : app.presenceText(), middle, y + height - 11, 12,
-      { align: 'center', color: palette.deepJade, width: this.w - 44 });
-  }
-
-  home() {
-    const a=this.app,h=a.homeInfo(),y=this.top,compact=this.w<355;
-    const x=compact?15:20,w=this.w-2*x,room=a.room;
-    const bottom=this.bottom-56, available=bottom-y;
-    const hero=clamp(available-294,151,285);
-    const gap=clamp((available-hero-256)/4,5,24);
-    const py=y+hero+gap,left=x+14,inner=w-28;
-    const dy=py+131+gap, links=dy+70+gap*.5;
-    this.scroll('home',y,bottom,links+54,()=>{
-      this.homeSeats(y,hero);
-      if(a.cloudError) this.hit('home-refresh',x,y+hero-39,w,40,()=>a.refresh());
-      const glaze=this.ctx.createLinearGradient(x,py,x+w,py+132);
-      glaze.addColorStop(0,'#fffef6');glaze.addColorStop(1,'#f3f6eb');
-      this.rect(x,py,w,132,glaze,19,'#c0ceb9');
-      if(h.ready){
-        this.text('约 TA 下一盘',left,py+21,17,{title:true,weight:650});
-        this.text('每手时限',left+inner,py+21,12,{align:'right',color:palette.mute});
-        const cell=inner/4;
-        this.rect(left,py+40,inner,32,'#e4ecdf',10);
-        [['blitz','10 秒'],['classic','30 秒'],['timed45','45 秒'],['slow','不限时']].forEach(([id,label],i)=>{
-          const sx=left+cell*i, selected=a.preferredMode===id;
-          if(selected)this.rect(sx+2,py+42,cell-4,28,palette.ivory,8,'#94af96');
-          this.text(label,sx+cell/2,py+56,13,{align:'center',weight:selected?670:460});
-          this.hit('time-'+id,sx,py+34,cell,44,()=>{a.chosenMode=id;a.redraw();});
-        });
-        this.button('home-一起下棋',a.busy?'正在送出邀请…':a.cloudError?'重新连接':'一起下棋',left,py+81,inner,44,
-          a.busy?null:()=>a.cloudError?a.refresh():a.invite(),'primary');
-      }else{
-        const waiting=h.invitation&&!h.action;
-        const repeat=room.offer&&room.offer.by===room.seat;
-        const expires=room.offer&&room.offer.expires;
-        this.text(h.title,left,py+24,compact?18:20,{title:true,weight:650,width:inner-(h.more?44:0)});
-        const detail=[h.detail,expires?a.expiryText(expires):''].filter(Boolean).join(' · ');
-        this.text(detail,left,py+54,compact?12:13,{color:palette.mute,width:inner});
-        if(h.more)this.button('invite-more','···',x+w-51,py+2,44,44,h.more,'flat');
-        if(waiting&&repeat){
-          this.button('send-again','微信提醒 TA',left,py+79,inner*.59,44,()=>a.together.shareOffer(room.offer),'primary');
-          this.button('withdraw-offer','撤回邀约',left+inner*.59,py+79,inner*.41,44,
-            a.busy?null:()=>a.act('cancel',{offer:room.offer.id}),'flat');
-        }else{
-          const sec=h.secondary,main=sec?inner*.59:inner;
-          const label=a.busy?'正在同步…':h.label;
-          this.button(h.invitation?'join-table':'home-'+h.label,label,left,py+79,main,44,a.busy?null:h.action,h.action?'primary':'quiet');
-          if(sec)this.button('home-'+sec[0],sec[0],left+main,py+79,inner-main,44,a.busy?null:sec[1],'flat');
-        }
-      }
-      const mail=a.letters.homeMail;
-      const id='open-plays';
-      this.rect(x,dy,w,67,a.pressed===id?'#d2e3cf':'#e2eddd',17,'#b4cbb6');
-      togetherUI.emblem(this,'bridge',x+33,dy+33,1.05);
-      this.text('一起玩',x+65,dy+22,19,{weight:650,title:true});
-      this.text(mail?'收到另一半的回信':'5 种下法 · 还有四封棋盘来信',x+65,dy+46,12,{color:palette.deepJade,width:w-(mail?153:87)});
-      this.hit(id,x,dy,w-(mail?90:0),67,()=>a.together.showHub());
-      if(mail)this.button('home-mail','看信',x+w-86,dy+11,75,45,()=>a.letters.open(mail,true),'primary');
-      else this.icon('next',x+w-18,dy+34);
-      this.line(this.w/2,links+11,this.w/2,links+41,'#afc5b3');
-      const local=a.storage.local;
-      const sec=local&&a.remaining(local,true);
-      this.button('resume-local',local?sec==null?'接着下同屏':'同屏 · 余 '+sec+' 秒':'同屏对弈',x,links,w/2-2,49,
-        ()=>local?a.startLocal(local.mode):a.startMenu(),'flat');
-      this.button('computer','人机练习',this.w/2+2,links,w/2-2,49,()=>a.go('computer'),'flat');
-    });
-    this.tabs('home');
-  }
-
 
   modes() {
     const app = this.app;
@@ -642,7 +558,7 @@ class CanvasView {
     }else if(r.access==='bound'){
       title='两个人都到了';desc='欢迎回到你们的棋室。';primary=['回到棋室',close];
     }else if(r.access==='waiting'){
-      title='等对方确认';desc='和 TA 核对这 6 位。配对后自动进入棋室。';
+      title='等对方确认';desc='在微信核对这 6 位，请 TA 在棋室确认。';
       primary=r.review?['微信提醒 TA 核对',()=>a.remindOwner()]:['刷新申请进度',()=>a.refresh()];
       secondary=['withdraw-join','撤回我的申请',()=>a.withdrawJoin()];
       expiry=r.expires;
@@ -666,8 +582,8 @@ class CanvasView {
     }else if(r.access==='owner'){
       const sent=r.pairing&&a.sharedPair===r.pairing.code;
       const blocked=r.pairing&&r.pairing.blocked;
-      title=blocked?'对方已经配对':sent?'给 TA 留好座了':'另一张椅子留给你';
-      desc=blocked?'对方处理好原来的配对后，可以重新打开卡片。':'把配对卡发给另一半。TA 申请后，由你核对并确认。';
+      title=blocked?'对方已经配对':sent?'等 TA 申请加入':'邀请另一半开间棋室';
+      desc=blocked?'对方处理好原来的配对后，可以重新打开卡片。':'把卡片发到微信，收到申请后再核对。';
       primary=[sent?'再发一次配对卡':'微信邀请另一半',()=>a.pairOwner()];
       secondary=['pair-nickname','我的称呼',()=>a.editName()];
       expiry=r.pairing&&r.pairing.expires;
@@ -698,7 +614,7 @@ class CanvasView {
       }
       const expired=expiry&&a.expiryText(expiry)==='已过期';
       const retry=a.cloudError||expired;
-      this.button('pair-primary',a.busy?'正在确认…':retry?'刷新配对进度':primary[0],x,buttons,w,48,
+      this.button('pair-primary',a.busy?Date.now()-a.sentAt>=palette.motion.slow?'核对进度中…':a.sending==='join'?'正在申请…':'正在确认…':retry?'刷新配对进度':primary[0],x,buttons,w,48,
         a.busy?null:retry?()=>a.refresh():primary[1],'primary');
       const revoke=r.access==='owner'&&!r.applicant&&!incoming&&r.pairing&&a.sharedPair===r.pairing.code;
       if(secondary)this.button(secondary[0],secondary[1],x,buttons+53,revoke?w/2:w,44,a.busy?null:secondary[2],'flat');
@@ -814,8 +730,8 @@ class CanvasView {
     const available = this.bottom - (y + 123) - 46;
     const size = Math.max(100, Math.min(this.w - 8, available));
     const left = (this.w - size) / 2;
-    const top = y + 123 + Math.min(32, Math.max(0, (available - size) * .25));
-    const foot = top + size + 2;
+    const top = y + 123 + Math.min(62, Math.max(0, (available - size) * .4));
+    const foot = Math.floor(top + size + clamp(2 + (available - size) * .2, 2, 24));
     const mine = app.mayPlace(game);
     const previewSeat = local ? game.turn : first;
     const preview = app.selection < 0 ? null : { i: app.selection, color: previewSeat === game.black ? 1 : 2 };
@@ -1179,12 +1095,7 @@ class CanvasView {
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.save();
     ctx.translate(this.left, 0);
-    const light = ctx.createLinearGradient(0, 0, this.w, this.height * .62);
-    light.addColorStop(0, '#e3ebdf');
-    light.addColorStop(1, palette.paper);
-    ctx.fillStyle = light;
-    ctx.fillRect(0, 0, this.w, this.height);
-    if (app.page === 'home') this.home();
+    if (app.page === 'home') lobby.home(this);
     else if (app.page === 'archive') this.archive();
     else if (app.page === 'game') this.game();
     else if (app.page === 'modes') this.modes();

@@ -3,7 +3,7 @@ const P = require('./together-rules');
 const C = require('./palette');
 const { description, titles, examples } = require('./together');
 const center = { align: 'center' };
-const gold = '#a06a1d';
+const gold = C.ochre;
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 
 function heart(v, x, y, r) {
@@ -159,20 +159,7 @@ function scopePicker(v, p, x, y, w) {
     ['local', '同屏双人'],
     ['solo', '自己练习'],
   ];
-  v.rect(x, y, w, 44, '#dce7d9', 14);
-  labels.forEach(([key, label], i) => {
-    const active = p.scope === key,
-      left = x + (i * w) / 3,
-      bw = w / 3,
-      id = 'scope-' + key;
-    if (active || v.app.pressed === id) v.rect(left + 3, y + 3, bw - 6, 38, active ? C.jade : C.surface, 11);
-    v.text(label, left + bw / 2, y + 22, 14, {
-      ...center,
-      color: active ? C.ivory : C.ink,
-      weight: active ? 630 : 460,
-    });
-    v.hit(id, left, y, bw, 44, () => p.selectScope(key));
-  });
+  v.segments('scope-', labels, p.scope, x, y, w, key => p.selectScope(key));
 }
 
 function plays(v, p) {
@@ -180,7 +167,7 @@ function plays(v, p) {
     x = 20,
     w = v.w - 40,
     y = v.top;
-  v.pageTitle('一起玩');
+  v.pageTitle('一起玩', null, 155);
   v.button(
     'mailbox',
     '信箱',
@@ -197,7 +184,8 @@ function plays(v, p) {
   const top = y + 108,
     bottom = v.bottom - 56;
   const incoming = app.room.offer && app.room.offer.by !== app.room.seat;
-  const showBar = p.remote && (p.table || incoming || p.remoteNotice || app.room.access !== 'bound');
+  const otherTable = app.room.game || app.room.offer || app.room.nextRound && app.room.nextRound.ready.some(Boolean);
+  const showBar = p.remote && (p.table || otherTable || p.remoteNotice || app.room.access !== 'bound');
   const h = clamp((bottom - top - (showBar ? 58 : 0)) / 5, 72, 97);
   const begin = top + (showBar ? 58 : 0);
   v.scroll('plays', top, bottom, begin + 5 * h + 85, () => {
@@ -206,8 +194,8 @@ function plays(v, p) {
         ? '继续' + description(p.table.kind, p.table.level)
         : incoming
           ? '另一半约你了 · 去看看'
-          : p.remoteNotice ||
-            (app.room.access === 'waiting' ? '等 TA 确认配对 · 查看' : '先和另一半配对，或选好玩法再邀请');
+          : otherTable ? app.room.offer ? '已留座，回棋室查看邀约' : '回棋室继续对局' : p.remoteNotice ||
+            (app.room.access === 'waiting' ? '等 TA 确认配对 · 查看' : '先配对，也可以选好再邀请');
       v.button(
         'play-pair',
         title,
@@ -218,7 +206,7 @@ function plays(v, p) {
         () =>
           p.table
             ? p.resume()
-            : incoming
+            : otherTable
               ? app.go('home')
               : p.remoteNotice
                 ? app.refresh()
@@ -235,8 +223,8 @@ function plays(v, p) {
       const left = x + (little ? 52 : 61);
       const active = !p.remote && p.slot(m.id, m.id === 'bridge' ? p.focusLevel : 0);
       const resume = active && !active.ended;
-      if (app.pressed === id || index === 0)
-        v.rect(x - 4, sy + 2, w + 8, h - 4, app.pressed === id ? C.tint : 'rgba(255,255,247,.72)', 16);
+      if (app.pressed === id || resume)
+        v.rect(x - 4, sy + 2, w + 8, h - 4, app.pressed === id ? C.active : C.tint, C.radius.panel);
       emblem(v, m.id, x + (little ? 22 : 26), cy, little ? 1 : 1.14);
       v.text(m.name, left, cy - 12, 20, { title: true, weight: 660 });
       const tag =
@@ -251,14 +239,14 @@ function plays(v, p) {
       const note = p.scope === 'solo' && m.id === 'bridge' ? '自己补齐黑白两条线' : m.goal;
       v.text(note, left, cy + 15, little ? 12 : 13, { color: C.mute, width: x + w - left - 12 });
       v.icon('next', x + w - 3, cy - 12, C.jade, 0.85);
-      if (index > 0) v.line(left, sy + h - 1, x + w, sy + h - 1, '#c7d4c5');
+      if (index < P.modes.length-1) v.line(left, sy + h - 1, x + w, sy + h - 1, '#c7d4c5');
       v.hit(id, x, sy, w, h, () => p.detail(m.id));
     });
     const sy = begin + 5 * h + 9;
-    v.rect(x, sy, w, 62, C.tint, 14, C.line);
-    v.icon('heart', x + 23, sy + 31, gold);
+    v.rect(x, sy, w, 62, app.pressed === 'play-post' ? C.active : C.tint, C.radius.panel);
+    v.icon('book', x + 23, sy + 31, C.jade);
     v.text('给 TA 留一封信', x + 45, sy + 20, 16, { weight: 620 });
-    v.text('还有四种玩法，晚点回也没关系', x + 45, sy + 43, 12, { color: C.mute, width: w - 64 });
+    v.text('不用同时在线，随时可以回信', x + 45, sy + 43, 12, { color: C.mute, width: w - 64 });
     v.icon('next', x + w - 16, sy + 31);
     v.hit('play-post', x, sy, w, 62, () =>
       app.letters.box(p.scope === 'local' || (p.scope === 'solo' && app.room.access !== 'bound'))
@@ -308,7 +296,7 @@ function playDetail(v, p) {
   const tiny = v.w < 360;
   const note = bridge ? (p.level < 2 ? '各补一颗，找一找空缺。' : '各补两颗，每条线只穿过一个金心。') : tips[kind];
   v.scroll('playDetail', top, bottom, middle + footer, () => {
-    v.rect(x, top + 6, w, h, C.surface, 17, C.line);
+    v.rect(x, top + 6, w, h, C.base, C.radius.panel);
     const ox = x + w * 0.22,
       left = x + w * 0.43;
     if (bridge) {
@@ -325,9 +313,9 @@ function playDetail(v, p) {
       scope === 'solo'
         ? soloNotes[kind]
         : bridge
-          ? '两个人，一座桥。'
+          ? p.hasSolved(p.level) ? '这关已搭好，可以再试。' : '黑白各补 ' + (p.level < 2 ? '一' : '两') + ' 颗。'
           : scope === 'remote'
-            ? '想你时，接着下一手。'
+            ? app.room.access === 'bound' ? app.isPartnerHere() ? 'TA 在棋室，可以约一局。' : '邀约保留 30 分钟。' : '配对后由 TA 赴约。'
             : '把手机留在两人中间。';
     paragraph(v, desc, left, cy + 6, x + w - left - 11, 13, 20, 2);
     lines.forEach((line, i) => v.text(line, x + 1, explain + 25 * i, tiny ? 13 : 14, { width: w, color: C.ink }));
@@ -339,7 +327,7 @@ function playDetail(v, p) {
         const bx = x + k * (width + 6),
           sel = k === p.level,
           won = p.hasSolved(k);
-        v.rect(bx, middle + 21, width, 49, sel ? C.jade : C.surface, 13, sel ? C.jade : C.line);
+        v.rect(bx, middle + 21, width, 49, sel ? C.jade : app.pressed === 'bridge-' + k ? C.tint : C.surface, C.radius.control, sel ? C.jade : C.line);
         v.text(k + 1, bx + width / 2, middle + 45, 18, { ...center, color: sel ? C.ivory : C.ink, weight: 580 });
         if (won) v.icon('check', bx + width - 10, middle + 30, sel ? C.ivory : gold, 0.7);
         v.hit('bridge-' + k, bx, middle + 19, width, 53, () => {
@@ -347,7 +335,10 @@ function playDetail(v, p) {
           app.redraw();
         });
       });
-      v.text('选好后再开始，每一关都能重试。', x, middle + 94, 12, { color: C.mute });
+      const resume = !p.remote && p.slot();
+      const line = resume && !resume.ended ? '已下 ' + resume.position.n + ' 手，可以接着搭' :
+        P.bridges.filter((_, i) => p.hasSolved(i)).length + ' / 5 关已搭好';
+      v.text(line, x, middle + 94, 13, { color: C.deepJade });
     } else {
       v.text('试试关键一手', x, middle, 16, { weight: 630 });
       v.text('同屏示例 · 不计战绩', x + w, middle, 12, { align: 'right', color: C.mute });
@@ -371,7 +362,7 @@ function playDetail(v, p) {
     v.text(p.remoteNotice, v.w / 2, v.bottom - 71, 13, { ...center, color: C.deepJade, width: w });
   v.button(
     'begin-play',
-    app.busy && p.remote ? '正在联系 TA…' : p.primaryLabel(),
+    app.busy && p.remote ? Date.now() - app.sentAt >= C.motion.slow ? '正在核对邀约…' : '正在发起邀约…' : p.primaryLabel(),
     x,
     v.bottom - 53,
     w,
@@ -417,7 +408,7 @@ function activityText(p, g) {
   if (p.exampleLesson) return p.exampleLesson;
   if (p.remote && app.cloudError) return '网络暂时没连上，棋局已留在棋室';
   if (p.remote && app.busy)
-    return Date.now() - app.sentAt < 1600 ? '正在送到 TA 那边…' : '网络有点慢，正在核对这一步';
+    return Date.now() - app.sentAt < C.motion.slow ? '正在同步这一步…' : '网络有点慢，正在核对这一步';
   if (r) {
     if (p.remote && g.ready[mine]) return '你已准备，等另一半点头';
     if (p.remote && g.ready[1 - mine]) return '另一半还想和你接着玩';

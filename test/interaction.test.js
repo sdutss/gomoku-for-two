@@ -172,3 +172,41 @@ test('同室版本顺序模型，枚举四个并发响应的全部到达顺序',
   walk({roomId:'one',revision:0},0,data);
   assert.equal(accepts(data[3],{roomId:'two',revision:60},2,4),false);
 });
+
+test('常用尺寸首页直接进信箱，四种时限和本机入口不被底栏挡住', async t => {
+  for (const size of [[320,568],[375,667],[390,844],[430,932],[768,1024]]) {
+    const [a] = await phones(t,1,size);
+    const v = a.app.view;
+    for (const id of ['home-邀请另一半','open-plays','home-inbox','resume-local','computer','settings']) {
+      const hit = v.buttons.find(b=>b.id===id);
+      assert.ok(hit && hit.h>=44 && hit.y>=v.top-5 && hit.y+hit.h<=v.bottom-55,id+' '+size);
+    }
+    await a.tap('home-inbox');
+    assert.equal(a.app.page,'mailbox');
+    await a.tap('back');
+    assert.equal(a.app.page,'home');
+    await a.tap('home-邀请另一半');
+    assert.doesNotMatch(a.text,/已送达|已收到|已读/);
+  }
+  const [a] = await pair(t);
+  for (const id of ['blitz','classic','timed45','slow']) {
+    await a.tap('time-'+id);
+    assert.equal(a.app.preferredMode,id);
+  }
+});
+
+test('横向划过关卡可选关，竖向滚动不误换，未确认不开局', async t => {
+  const [p] = await phones(t,1,[390,844]);
+  await p.tap('open-plays');
+  await p.tap('play-bridge');
+  const center = id => {
+    const b = p.app.view.buttons.find(b=>b.id===id);
+    return {x:b.x+b.w/2,y:b.y+b.h/2};
+  };
+  await p.gesture(center('bridge-0'), center('bridge-3'));
+  assert.equal(p.app.together.level,3);
+  const first = center('bridge-0');
+  await p.gesture(first,{...first,y:first.y-60});
+  assert.equal(p.app.together.level,3);
+  assert.equal(p.app.page,'playDetail');
+});

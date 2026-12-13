@@ -99,6 +99,15 @@ function bindInput(app) {
     if (Math.hypot(point.x - touch.point.x, deltaY) < 9 && !touch.moved) return;
     const moving = touch.moved;
     touch.moved = true;
+    if (!moving && touch.button && /^bridge-\d+$/.test(touch.button.id)) {
+      touch.levelDrag = Math.abs(point.x - touch.point.x) > Math.abs(deltaY) * 1.5;
+    }
+    if (touch.levelDrag) {
+      const hit = app.view.buttonAt(point);
+      const id = hit && /^bridge-\d+$/.test(hit.id) ? hit.id : null;
+      if (id !== app.pressed) { app.pressed = id; app.redraw(); }
+      return;
+    }
     if (touch.duet) {
       const play = app.together, g = play.session;
       if (g && touch.duet === g.id && touch.seq === g.seq && !Play.needsPair(g.position)) {
@@ -146,6 +155,12 @@ function bindInput(app) {
     }
     if (started && ended && started.track) {
       seekAt(app.view.point(ended).x, started.track);
+      return;
+    }
+    if (started && ended && started.levelDrag) {
+      const hit = app.view.buttonAt(app.view.point(ended));
+      if (!app.menu && hit && /^bridge-\d+$/.test(hit.id)) hit.action();
+      else app.redraw();
       return;
     }
     if (started && ended && started.scroll && started.point.y >= started.scroll.top && started.point.y <= started.scroll.bottom) {

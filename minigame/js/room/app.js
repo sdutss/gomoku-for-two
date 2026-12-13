@@ -729,9 +729,9 @@ class RoomApp {
         ? { title: '对方已有配对', detail: '对方解除原配对后，可以重新打开这张卡', label: '分享配对卡', action: () => this.pairOwner(),
           secondary: ['撤回卡片', () => this.revokePair()] }
       : this.sharedPair && !this.revokingPair && this.room.pairing && this.sharedPair === this.room.pairing.code
-        ? { title: '等另一半加入', detail: '等 TA 打开并申请 · ' + this.expiryText(this.room.pairing.expires), label: '分享配对卡', action: () => this.pairOwner(),
+        ? { title: '等 TA 申请加入', detail: '没发出去？可再分享 · ' + this.expiryText(this.room.pairing.expires), label: '分享配对卡', action: () => this.pairOwner(),
           secondary: ['撤回卡片', () => this.revokePair()] }
-        : { title: '另一个座位留给 TA', detail: '首次配对，一起拥有这间棋室', label: '邀请另一半', action: () => this.pairOwner(),
+        : { title: '和另一半开间棋室', detail: '微信发卡，收到申请后一起核对', label: '邀请另一半', action: () => this.pairOwner(),
           secondary: ['选个称呼', () => this.editName()] };
     if (access === 'waiting') return { ...pairing, title: '等另一半确认', detail: '核对码 ' + String(this.room.pin || '').toUpperCase() + (this.room.expires ? ' · ' + this.expiryText(this.room.expires) : '') };
     if (this.entry.pair) return { ...pairing, title: '收到配对卡', detail: '申请加入双人棋室' };
@@ -813,17 +813,31 @@ class RoomApp {
   }
 
   pairOwner() {
+    if (this.busy) return;
+    if (this.cloudError) return this.refresh();
     const { applicant, pairing } = this.room;
     if (applicant) return this.openPair('home');
     if (pairing && pairing.expires > Date.now() + (this.clockOffset || 0)) {
-      const intent = this.pairIntent;
-      this.rememberPair(pairing.code, intent);
-      this.wakeRoom();
-      const extra = intent && Play.info(intent.kind) ? '&play=' + intent.kind + '&level=' + intent.level : '';
-      this.share(extra ? '和我配对，一起玩' + description(intent.kind, intent.level) : '另一张椅子留给你，来开间情侣棋室吧', 'pair=' + pairing.code + extra);
-      this.redraw();
+      this.sharePair(pairing);
     }
-    else return this.act('pairInvite', {}, () => this.toast('配对卡已更新，可以发给另一半了'));
+    else {
+      const current = this.stillHere(), intent = this.pairIntent;
+      return this.act('pairInvite', {}, () => {
+        if (current() && this.pairIntent === intent && this.room.pairing &&
+            this.room.pairing.expires > Date.now() + (this.clockOffset || 0)) {
+          this.sharePair(this.room.pairing);
+        }
+      });
+    }
+  }
+
+  sharePair(pairing) {
+    const intent = this.pairIntent;
+    this.rememberPair(pairing.code, intent);
+    this.wakeRoom();
+    const extra = intent && Play.info(intent.kind) ? '&play=' + intent.kind + '&level=' + intent.level : '';
+    this.share(extra ? '和我配对，一起玩' + description(intent.kind, intent.level) : '另一张椅子留给你，来开间情侣棋室吧', 'pair=' + pairing.code + extra);
+    this.redraw();
   }
 
   rememberPair(code, intent) {

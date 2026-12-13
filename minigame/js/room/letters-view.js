@@ -21,9 +21,9 @@ function envelope(v, cx, cy, r, index) {
   v.circle(cx, cy + r * 0.07, r * 0.29, index < 2 ? '#ae5e3c' : '#41705c', C.ivory, 1.1);
   v.icon('heart', cx, cy + r * 0.07, C.ivory, r / 38);
 }
-function mailState(p, m) {
+function mailState(p, m, local = p.local) {
   if (m.ended) return '已拆信 · 再读一次';
-  if (p.local)
+  if (local)
     return (
       '轮到' +
       short((m.seatNames || p.app.names)[m.stage === 'blind' ? (m.locked[m.by] ? 1 - m.by : m.by) : m.turn]) +
@@ -562,4 +562,4 @@ function letter(v, p) {
       color: C.mute,
     });
 }
-module.exports = { pages: { mailbox, post, postPick: postList, postArchive: postList, postPages, letter } };
+module.exports = { envelope, mailState, pages: { mailbox, post, postPick: postList, postArchive: postList, postPages, letter } };
