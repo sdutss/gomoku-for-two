@@ -6,21 +6,31 @@ const Play = require('./together-rules');
 // Buttons may be rebuilt between finger down and up. Bind to the thing
 // being acted on, not just a label, a screen coordinate or a heartbeat.
 function targetKey(app, id) {
-  const r = app.room;
   if (app.menu) return app.menu;
-  if (/^(tab-|back$|settings$|open-plays|computer$|scope-|time-)/.test(id)) return id;
+  const r = app.room;
+  const { offer, game, duet, nextRound, pairing, applicant } = r;
+  if (id === 'mail-current' || id === 'home-mail') {
+    const mail = id === 'mail-current' ? app.letters.current : r.mail;
+    return mail && [mail.id, mail.change].join('/');
+  }
   if (app.page === 'letter') {
     const g = app.letters.g;
     return g && [g.id, g.seq, g.change, app.letters.cover].join('/');
   }
-  if (app.page === 'duet' && !app.together.remote && !id.startsWith('return-') && !id.includes('offer')) {
-    return app.together.session;
+  if (app.page === 'duet' && !app.together.remote && !id.startsWith('return-')) return app.together.session;
+  if (app.page === 'game') {
+    if (id === 'game-offer') return offer && offer.id;
+    if (id === 'draw-pending') return game && [game.id, game.draw, game.moves.length].join('/');
+    return id;
   }
-  const { offer, game, duet, nextRound, pairing, applicant, mail } = r;
+  if (id.startsWith('tab-') || id === 'back' || id === 'settings') return id;
+  if (!['home', 'pair', 'duet', 'result', 'plays', 'playDetail', 'replay'].includes(app.page)) return id;
+  if (app.page === 'playDetail' && id !== 'begin-play') return id;
+  if (app.page === 'plays' && id !== 'play-pair') return id;
   return JSON.stringify([r.roomId, r.access, app.entry.pair, pairing && pairing.code, r.pin,
-    applicant && applicant.pin, offer && offer.id, game && game.id, game && game.draw,
+    applicant && applicant.pin, offer && offer.id, game && game.id,
     duet && duet.id, duet && duet.seq, duet && duet.ready, nextRound && nextRound.after,
-    nextRound && nextRound.ready, mail && mail.id, mail && mail.change, !!app.cloudError]);
+    nextRound && nextRound.ready, !!app.cloudError]);
 }
 
 function bindInput(app) {
@@ -34,7 +44,11 @@ function bindInput(app) {
     if (!event.touches || event.touches.length !== 1) { cancelTouch(); return; }
     const point = app.view.point(event.touches[0]);
     const button = app.view.buttonAt(point);
-    app.touch = { point, button, target: button && targetKey(app, button.id), scroll: app.view.scrollView, offset: app.view.scrollView ? app.scroll[app.view.scrollView.name] || 0 : 0, moved: false };
+    const scroll = app.view.scrollView;
+    app.touch = {
+      point, button, target: button && targetKey(app, button.id), scroll,
+      offset: scroll ? app.scroll[scroll.name] || 0 : 0, moved: false,
+    };
     if (button && ['replay-track','memory-track'].includes(button.id)) {
       app.touch.track = button;
       app.pauseReplay();
@@ -186,7 +200,8 @@ function bindInput(app) {
     }
     if (started && started.board && ended && app.currentGame() && app.currentGame().id === started.board && !app.menu) {
       const i = app.view.boardPoint(app.view.point(ended));
-      app.tapBoard(i, app.currentGame().moves.length === started.ply && started.confirm && !started.moved && i === started.startCell);
+      app.tapBoard(i, app.currentGame().moves.length === started.ply &&
+        started.confirm && !started.magnify && !started.moved && i === started.startCell);
       app.redraw();
       return;
     }

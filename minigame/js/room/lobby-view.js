@@ -35,7 +35,7 @@ function seats(v, y, height) {
         v.circle(x + portrait * .36, cy + portrait * .33, 5.5, a.isPartnerHere() ? C.jade : C.line, C.surface, 2);
       }
     }
-    const label = vacant ? room.applicant ? '待核对' : '另一半' : mine && confirmed ? name + '（我）' : name;
+    const label = vacant ? room.applicant ? '待核对' : '另一半' : mine && confirmed ? '（我）' + name : name;
     v.text(label, x, cy + portrait / 2 + 15, tight ? 13 : 15,
       { ...center, weight: 600, width: v.w * .31 });
   });
@@ -69,7 +69,7 @@ function action(v, x, y, w) {
   v.text(h.title, x, y+22, v.w < 355 ? 21 : 24, {title:true, weight:650, width:w-(h.more?49:0)});
   v.text(detail, x, y+56, v.w < 355 ? 13 : 14, {color:C.mute, width:w});
   if (h.more) v.button('invite-more','···', x+w-44, y, 44, 44, h.more,'flat');
-  if (expired || (a.cloudError && (offer || room.applicant || room.nextRound))) {
+  if (expired || (a.cloudError && (offer || room.applicant || room.nextRound || room.access === 'owner'))) {
     v.button('check-offer', expired ? '刷新邀约' : '重新连接', x, y+84, w, 48, () => a.refresh(), 'primary');
     return;
   }

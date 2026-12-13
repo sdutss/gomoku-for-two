@@ -282,3 +282,106 @@ test('回忆能拖到任一帧，取消触控后不再跟手', async t => {
   a.events.TouchEnd({changedTouches:[at(1)]});
   assert.equal(a.app.together.index,0);
 });
+
+test('断网后旧邀约回执能更新事实，不能清除重连提示或触发分享', async t => {
+  const [a,b] = await pair(t);
+  b.events.Hide();
+  await a.reload();
+  const release = a.hold('offer');
+  await a.tap('home-一起下棋');
+  const count = a.cards.length;
+  a.events.NetworkStatusChange({isConnected:false});
+  release();
+  await frame();
+  assert.ok(a.app.room.offer);
+  assert.match(a.text,/重连/);
+  assert.equal(a.cards.length,count);
+  await a.reload();
+  assert.match(a.text,/微信提醒 TA/);
+});
+
+test('长昵称同名时仍能区分我和对方，动效设置重启保留', async t => {
+  const [a,b] = await pair(t);
+  for (const p of [a,b]) await p.app.act('profile',{name:'特别特别长的同一个昵称'});
+  await a.reload();
+  for (const p of [a,b]) {
+    assert.match(p.text,/（我）/);
+    await p.tap('settings');
+    await p.tap('settings-motion');
+    await p.restart();
+    assert.equal(p.app.storage.motion,false);
+  }
+});
+
+test('反复点同一盘棋谱合并读取，离开后旧请求不弹失败', async t => {
+  const [a] = await pair(t);
+  let reads = 0, release;
+  const wait = new Promise(resolve=>{release=resolve;});
+  a.network.send = async ({action},next) => {
+    if (action !== 'record') return next();
+    reads++;
+    await wait;
+    return {result:{error:'找不到这盘棋'}};
+  };
+  a.app.go('archive');
+  const one = a.app.openRecord('game-sample','replay');
+  const two = a.app.openRecord('game-sample','replay');
+  a.app.go('home');
+  release();
+  await Promise.all([one,two]);
+  assert.equal(reads,1);
+  assert.doesNotMatch(a.messages.join(''),/找不到/);
+});
+
+test('打开配对卡核对较慢，主动查看棋谱后留在棋谱，返回棋室再看卡', async t => {
+  const [a,b] = await phones(t);
+  await a.tap('home-邀请另一半');
+  const release = b.hold('sync',true);
+  await b.open(a.cards[0]);
+  await b.tap('tab-archive');
+  release();
+  await frame();
+  assert.equal(b.app.page,'archive');
+  await b.tap('tab-home');
+  await b.reload();
+  assert.match(b.text,/我想加入/);
+});
+
+test('棋谱索引缺统计或日期时保留上次记录，回忆仍可打开', async t => {
+  const [a] = await pair(t);
+  await a.tap('tab-archive');
+  const previous = a.app.history;
+  for (const history of [{items:[],stats:{}},{...previous,items:[{id:'bad',ended:'not a date'}]}]) {
+    a.network.send = ({action},next)=>action === 'history' ? {result:{history}} : next();
+    await a.app.loadHistory();
+    assert.equal(a.app.history,previous);
+    assert.ok(a.buttons.some(b=>b.id==='history-retry'));
+    assert.ok(a.buttons.some(b=>b.id==='together-memories'));
+  }
+});
+
+test('按下同屏落子按钮时收到异地邀约，仍按原选点只落一颗', async t => {
+  const [a,b] = await pair(t);
+  a.app.startLocal();
+  await a.stone('H8');
+  const release = press(a,a.buttons.find(b=>b.id.startsWith('place-')).id);
+  await b.tap('home-一起下棋');
+  await a.reload();
+  await release();
+  assert.deepEqual(a.app.storage.local.moves,[{i:112,color:1}]);
+  assert.ok(a.app.room.offer);
+});
+
+test('已预选的位置长按看放大镜，抬手仍不提交', async t => {
+  const [a] = await phones(t,1);
+  a.app.startLocal();
+  await a.stone('H8');
+  const cell = a.cell('H8');
+  a.events.TouchStart({touches:[cell]});
+  await new Promise(resolve=>setTimeout(resolve,190));
+  assert.ok(a.text.split('\n').includes('H8'));
+  a.events.TouchEnd({changedTouches:[cell]});
+  assert.equal(a.app.currentGame().moves.length,0);
+  await a.tap(/^place-/);
+  assert.equal(a.app.currentGame().moves.length,1);
+});

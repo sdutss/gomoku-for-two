@@ -471,7 +471,7 @@ class Together {
       nav = app.navigationVersion;
     const { kind, level } = this;
     return app.act('duetInvite', { kind, level }, (result) => {
-      if (!app.visible || app.foregroundVisit !== visit || nav !== app.navigationVersion) return;
+      if (app.cloudError || !app.visible || app.foregroundVisit !== visit || nav !== app.navigationVersion) return;
       if (!this.remote || this.kind !== kind || this.level !== level || room.roomId !== app.room.roomId) return;
       // TA can accept before the invite response reaches us. The newer sync
       // then confirms the invite and already contains the board.
@@ -670,8 +670,9 @@ class Together {
     } else this.startLocal(true);
   }
   leave(g) {
+    const current = this.app.stillHere();
     return this.app.act('duetLeave', { game: g.id, seq: g.seq }, () => {
-      if (this.boardActive) this.app.go('home');
+      if (current() && this.boardActive) this.app.go('home');
     });
   }
   tableMenu(g) {
@@ -780,7 +781,7 @@ class Together {
       this.index = game.frames.length;
       a.go('memory');
     } catch (error) {
-      a.toast(message(error, '这盘回忆暂时打不开'));
+      if (nav === a.navigationVersion) a.toast(message(error, '这盘回忆暂时打不开'));
     }
   }
 }

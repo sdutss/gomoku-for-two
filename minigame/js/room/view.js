@@ -523,6 +523,7 @@ class CanvasView {
         a.roundTrip > 0 ? '上次同步用时 ' + (a.roundTrip >= 1000 ? (a.roundTrip / 1000).toFixed(1) + ' 秒' :
         a.roundTrip + ' 毫秒') : '更新在线状态', () => a.reconnect());
       if (bound) {
+        if (a.pressed === 'unbind') this.rect(x-5,end+70,w+10,54,palette.tint,10);
         this.text('解除配对',x+2,end+97,15,{weight:600,color:palette.alert});
         this.icon('next',x+w-6,end+97,palette.alert);
         this.hit('unbind',x,end+68,w,58,()=>a.confirmUnbind());
@@ -695,7 +696,7 @@ class CanvasView {
         : active ? waiting ? '同步中' : cpu && seat === 1 ? '思考中' : remote && !index ? '你落子' : '落子'
         : remote && index && !app.isPartnerHere() ? app.cloudError ? '待重连' : '离开中' : '等待';
       if (active) this.rect(x - wing / 2 + 3, y + 2, wing - 6, 54, palette.active, 10);
-      this.text(name, x, y + 20, 15, { align: 'center', weight: 620, width: wing - 8 });
+      this.text(remote && !index && app.names[0] === app.names[1] ? '我 · '+name : name, x, y + 20, 15, { align: 'center', weight: 620, width: wing - 8 });
       this.text(color + '棋 · ' + state, x, y + 42, 12,
         { align: 'center', color: active ? palette.jade : palette.mute, width: wing - 6 });
     });
@@ -774,7 +775,7 @@ class CanvasView {
     const wide = clamp(size * .34, 92, 128);
     const controls = place ? wide + 62 : preview ? 64 : 0;
     this.text(detail, left + 8, foot + 22, 13,
-      { color: preview ? palette.jade : palette.mute, width: size - controls - 14 });
+      { color: pending ? palette.ochre : preview ? palette.jade : palette.mute, width: size - controls - 14 });
     if (preview) this.button('clear', '取消', left + size - controls, foot, place ? 58 : 64, 44, () => app.clearSelection(), 'flat');
     if (place) {
       const target = preview.i;
@@ -938,10 +939,9 @@ class CanvasView {
         const mid = this.w/2;
         this.board(mid-46,listY+36,92,{moves:[{i:111,color:1},{i:127,color:2},{i:96,color:1},{i:128,color:2},{i:112,color:1}]});
         this.text(message,mid,listY+156,14,{color:palette.mute,align:'center',width:w});
-        if (!app.historyLoading && !app.historyFailure) this.button('empty-archive',app.historyFailure ? '再连一次' : filterActive ? '查看全部对局' : '去棋室下棋',
+        if (!app.historyLoading && !app.historyFailure) this.button('empty-archive',filterActive ? '查看全部对局' : '去棋室下棋',
           x+22,listY+183,w-44,46,()=> {
-            if (app.historyFailure) app.loadHistory();
-            else if (filterActive) { app.range=0; app.archiveMode='all'; app.scroll.archive=0; app.loadHistory(); }
+            if (filterActive) { app.range=0; app.archiveMode='all'; app.scroll.archive=0; app.loadHistory(); }
             else app.go('home');
           },'quiet');
       }
@@ -950,7 +950,8 @@ class CanvasView {
         if (header) this.text(dateLabel(row.ended), x, top - 13, 12, { color: palette.mute, weight: 600 });
         const id = 'record-' + row.id;
         this.press(id, x, top, w, 55, () => {
-          if (app.pressed === id) this.rect(x - 4, top, w + 8, 54, palette.tint, 10);
+          const opening = app.openingRecord && app.openingRecord.id === row.id;
+          if (app.pressed === id || opening) this.rect(x - 4, top, w + 8, 54, palette.tint, 10);
           const stamp = new Date(row.ended + 8 * 3600000).toISOString().slice(11, 16);
           this.text(stamp, x, top + 24, 13, { color: palette.mute });
           const left = x + 51;
@@ -958,7 +959,7 @@ class CanvasView {
           const detail = [row.personal ? '配对前 · 仅本机' : localLabel[row.source], Number.isInteger(row.count) ? row.count + ' 手' : '', row.reason, row.pending ? '待同步' : ''].filter(Boolean);
           this.text(detail.join(' · '), left, top + 37, 11, { color: palette.mute, width: w - 62 });
           const result = row.personal ? '本机' : row.winner === null ? '和棋' : row.winner === seat ? '胜' : '负';
-          this.text(result, x + w - 19, top + 16, 14, { align: 'right', weight: 650, color: colorFor(row) });
+          this.text(opening ? '读取中' : result, x + w - 19, top + 16, 14, { align: 'right', weight: 650, color: colorFor(row) });
           this.icon('next', x + w - 4, top + 17, palette.mute, .78);
           this.line(left, top + 54, x + w, top + 54);
         });

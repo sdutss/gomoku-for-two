@@ -74,6 +74,7 @@ class RoomApp {
     this.selection = -1;
     this.visible = true;
     this.foregroundVisit = 1;
+    this.linkVersion = 0;
     this.requestNumber = 0;
     this.acceptedSnapshot = 0;
     this.historyRequest = 0;
@@ -83,6 +84,7 @@ class RoomApp {
     }
     if (platform.onNetworkStatusChange) platform.onNetworkStatusChange(({ isConnected }) => {
       if (!isConnected) {
+        this.linkVersion++;
         this.cancelSync();
         this.syncPicture = null;
         this.cloudError = '网络断开了，正在等你回来';
@@ -166,6 +168,7 @@ class RoomApp {
         if (this.room.pairPreview) this.room = { ...this.room, pairPreview: null };
       }
       this.entry = { ...query };
+      this.entryNavigation = this.navigationVersion;
       if (query.pair && this.room.access !== 'waiting') {
         // Different cards from the same inviter can reuse the same pair code.
         this.pairIntent = Play.info(query.play)
@@ -203,13 +206,16 @@ class RoomApp {
     this.pauseReplay();
     this.cancelComputerTurn();
     this.page = page;
+    this.openingRecord = null;
+    this.pulseFrame = null;
+    this.stonePulse = 0;
     clearTimeout(this.loupeTimer);
     this.touch = null;
     this.syncMusic();
     this.selection = -1;
     this.pressed = null;
     this.menu = null;
-    this.redraw();
+    if (page !== 'archive') this.redraw();
     if (page === 'home' && this.deferredPair && this.entry.pair === this.deferredPair) this.wakeRoom();
     if (page === 'archive') this.loadHistory();
     if (page === 'game') {
@@ -341,6 +347,7 @@ class RoomApp {
         this.waitingFor = null;
         this.recordRequest = (this.recordRequest || 0) + 1;
         this.record = null;
+        this.together.clear();
         this.together.memory = null;
         this.letters.reset();
         this.together.diary = [];
@@ -425,7 +432,7 @@ class RoomApp {
 
   async act(action, args, after) {
     if (this.busy) return false;
-    const origin = this.room.roomId;
+    const origin = this.room.roomId, link = this.linkVersion;
     this.syncPicture = null;
     this.busy = true;
     this.sending = action;
@@ -436,7 +443,7 @@ class RoomApp {
       const command = ackActions.has(action) ? { ...args, commandId: makeId('cmd') } : args;
       const result = await this.request(action, command);
       if (origin && origin !== this.room.roomId && result.roomId !== this.room.roomId) return false;
-      this.cloudError = '';
+      if (link === this.linkVersion) this.cloudError = '';
       if (after) await after(result);
       return true;
     } catch (error) {
@@ -444,7 +451,7 @@ class RoomApp {
       const message = errorText(error);
       if (error && error.feature) this.room = { ...this.room, [error.feature]: 0 };
       if (/网络|连接|timeout|fail|断网/i.test(message)) this.cloudError = message;
-      this.toast(message);
+      if (this.visible) this.toast(message);
       return false;
     } finally {
       this.syncPicture = null;
@@ -571,14 +578,15 @@ class RoomApp {
     // Keep every heartbeat and acknowledgement. Only repaint when the
     // visible content changes, including expiry/online transitions.
     const picture = connection.picture(this);
-    if (picture !== this.syncPicture || this.cloudError || this.page === 'settings') this.redraw();
+    if (picture !== this.syncPicture || this.page === 'settings') this.redraw();
     this.syncPicture = picture;
   }
 
   consumeEntry() {
     const { access, pairing, offer, game, nextRound } = this.room;
     const entry = this.entry;
-    const occupied = ['game', 'duet', 'letter', 'postPages'].includes(this.page);
+    const movedOn = this.entryNavigation !== this.navigationVersion && !['home','pair'].includes(this.page);
+    const occupied = movedOn || !!this.menu || ['game', 'duet', 'letter', 'postPages'].includes(this.page);
     if (entry.pair) {
       if (occupied) {
         if (this.deferredPair !== entry.pair) this.toast('收到配对卡，回棋室再查看');
@@ -823,7 +831,7 @@ class RoomApp {
     else {
       const current = this.stillHere(), intent = this.pairIntent;
       return this.act('pairInvite', {}, () => {
-        if (current() && this.pairIntent === intent && this.room.pairing &&
+        if (!this.cloudError && current() && this.pairIntent === intent && this.room.pairing &&
             this.room.pairing.expires > Date.now() + (this.clockOffset || 0)) {
           this.sharePair(this.room.pairing);
         }
@@ -1008,7 +1016,7 @@ class RoomApp {
     const navigation = this.navigationVersion;
     return this.act('offer', { mode, requireAcceptance: true }, result => {
       this.chosenMode = null;
-      if (!this.visible || this.foregroundVisit !== visit || this.navigationVersion !== navigation || this.page !== 'home') return;
+      if (this.cloudError || !this.visible || this.foregroundVisit !== visit || this.navigationVersion !== navigation || this.page !== 'home') return;
       if (this.room.game) this.resumeRemote();
       else if (result.offer && result.offer.by === result.seat && this.room.offer && this.room.offer.id === result.offer.id) {
         this.waitingFor = result.offer.id;
@@ -1362,7 +1370,21 @@ class RoomApp {
     this.loadHistory();
   }
 
-  async openRecord(id, page) {
+  openRecord(id, page) {
+    const pending = this.openingRecord;
+    if (pending && pending.id === id && pending.page === page) return pending.task;
+    const read = this.openingRecord = { id, page };
+    read.task = this.readRecord(id, page).finally(() => {
+      if (this.openingRecord === read) {
+        this.openingRecord = null;
+        this.redraw();
+      }
+    });
+    this.redraw();
+    return read.task;
+  }
+
+  async readRecord(id, page) {
     const oldPage = this.page, navigation = this.navigationVersion;
     const next = this.room.nextRound;
     if (page === 'replay' && next && next.ready[this.room.seat]) {
@@ -1384,6 +1406,7 @@ class RoomApp {
       this.recordPage(page);
       return record;
     } catch (error) {
+      if (token !== this.recordRequest || this.navigationVersion !== navigation) return;
       this.toast(errorText(error));
       if (this.page === 'game' && !this.currentGame()) this.go('home');
     }

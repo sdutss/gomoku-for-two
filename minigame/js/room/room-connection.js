@@ -1,5 +1,5 @@
 'use strict';
-const {valid} = require('./rules');
+const { valid, SIZE } = require('./rules');
 const Play = require('./together-rules');
 const Letters = require('./letter-rules');
 
@@ -10,7 +10,7 @@ function readable(value) {
     typeof value === 'string' &&
     value.length <= 80 &&
     /[\u4e00-\u9fff]/.test(value) &&
-    !/[\r\n{}]|[a-zA-Z_]{4,}|:\/\/|[0-9]{7,}/.test(value)
+    !/数据库|堆栈|服务器内部|云函数调用|请求标识|[\r\n{}]|[a-zA-Z_]{4,}|:\/\/|[0-9]{7,}/.test(value)
   );
 }
 
@@ -28,13 +28,28 @@ function unavailable(data, text) {
 
 const twoSeats = (value) => Array.isArray(value) && value.length === 2;
 const mailSummary = (m) => m && m.id && Letters.info(m.kind) && twoSeats(m.locked);
+function movesValid(moves) {
+  if (!Array.isArray(moves) || moves.length > SIZE * SIZE) return false;
+  const occupied = new Set();
+  for (const move of moves) {
+    if (!move || !valid(move.i) || ![1, 2].includes(move.color) || occupied.has(move.i)) return false;
+    occupied.add(move.i);
+  }
+  return true;
+}
+function rowsValid(rows) {
+  return Array.isArray(rows) && rows.every(row => row && row.id &&
+    Number.isFinite(row.ended) && Number.isFinite(new Date(row.ended + 28800000).getTime()));
+}
 function board(g) {
   const s = g && g.position;
   return !!(
     g &&
     g.id &&
     Play.info(g.kind) &&
-    s &&
+    (g.kind !== 'bridge' || Play.validLevel(g.level)) &&
+    s && s.mode === g.kind &&
+    (s.stage !== 'reveal' || s.last) &&
     Array.isArray(s.board) &&
     s.board.length === Play.N * Play.N &&
     twoSeats(g.ready) &&
@@ -51,7 +66,11 @@ function complete(data, result) {
   if (action === 'letterOpen') {
     const m = result.letter;
     return (
-      mailSummary(m) && m.id === data.id && Array.isArray(m.moves) && (m.kind !== 'note' || Array.isArray(m.pages))
+      mailSummary(m) && m.id === data.id && [9, 15].includes(m.size) &&
+      movesValid(m.moves) && m.moves.every(move => move.i < m.size * m.size) &&
+      (m.kind !== 'note' || (Array.isArray(m.pages) &&
+        m.pages.every(page => page && Array.isArray(page.words) && Array.isArray(page.points)))) &&
+      (m.stage !== 'choose' || Array.isArray(m.options))
     );
   }
   if (action === 'duetHistory')
@@ -64,13 +83,19 @@ function complete(data, result) {
       board(result.record) &&
       result.record.id === data.id &&
       result.record.ended &&
-      Array.isArray(result.record.frames)
+      Array.isArray(result.record.frames) && result.record.frames.every(frame =>
+        frame && typeof frame.board === 'string' && frame.board.length === Play.N * Play.N && Array.isArray(frame.at))
     );
-  if (action === 'history') return result.history && Array.isArray(result.history.items) && result.history.stats;
+  if (action === 'history') {
+    const h = result.history;
+    return h && rowsValid(h.items) && (!h.recent || rowsValid(h.recent)) && h.stats &&
+      twoSeats(h.stats.wins) && [...h.stats.wins, h.stats.total, h.stats.draws].every(Number.isFinite);
+  }
   if (action === 'record')
-    return result.record && result.record.id === data.id && Array.isArray(result.record.moves);
+    return result.record && result.record.id === data.id && movesValid(result.record.moves) &&
+      twoSeats(result.record.picks);
   if ((action === 'favorite' || action === 'pick') &&
-      (!result.record || result.record.id !== data.id || !Array.isArray(result.record.moves) ||
+      (!result.record || result.record.id !== data.id || !movesValid(result.record.moves) ||
        !twoSeats(result.record.picks))) return false;
   if (action === 'away') return result.ok;
   if (result.access === 'locked') return action === 'sync';
@@ -78,16 +103,13 @@ function complete(data, result) {
   if (!result.roomId || ![0, 1].includes(result.seat)) return false;
   if (result.game) {
     const g = result.game;
-    if (!g.id || ![0,1].includes(g.turn) || ![0,1].includes(g.black) || g.ended ||
-        !Array.isArray(g.moves) || g.moves.length > 225 || (g.arrivals && !twoSeats(g.arrivals))) return false;
-    const occupied = new Set();
-    for (const move of g.moves) {
-      if (!move || !valid(move.i) || ![1,2].includes(move.color) || occupied.has(move.i)) return false;
-      occupied.add(move.i);
-    }
+    if (!g.id || ![0, 1].includes(g.turn) || ![0, 1].includes(g.black) || g.ended ||
+        !movesValid(g.moves) || (g.arrivals && !twoSeats(g.arrivals))) return false;
   }
   if (result.nextRound && (!result.nextRound.after || !twoSeats(result.nextRound.ready))) return false;
-  if (result.offer && (!result.offer.id || ![0,1].includes(result.offer.by))) return false;
+  if (result.offer && (!result.offer.id || ![0, 1].includes(result.offer.by) ||
+      (result.offer.kind && !Play.info(result.offer.kind)))) return false;
+  if (result.access === 'waiting' && typeof result.pin !== 'string') return false;
   if (result.applicant && typeof result.applicant.pin !== 'string') return false;
   if (result.revision != null && !Number.isSafeInteger(result.revision)) return false;
   if (result.mail && !mailSummary(result.mail)) return false;
@@ -181,11 +203,12 @@ async function exchange(app, data, sync, sent) {
   let active = true;
   const canVerify = () => active && app.visible && data.expectedRoom === app.room.roomId;
   const mark = action === 'favorite' || action === 'pick';
-  const verify = mark ? async () => {
+  async function verifyMark() {
     if (!canVerify()) return;
     const result = await app.request('record', { id: data.id });
     if (canVerify()) return { record: result.record };
-  } : pending || data.commandId || action === 'duetMove' ? async () => {
+  }
+  async function verifyRoom() {
     if (!canVerify()) return;
     clearTimeout(check);
     // A read that started before this write may still reflect the old room.
@@ -200,8 +223,10 @@ async function exchange(app, data, sync, sent) {
     app.cancelSync();
     await app.refresh();
     return !app.cloudError && canVerify();
-  } : null;
-  if (verify) check = setTimeout(() => {
+  }
+  const tracked = pending || data.commandId || action === 'duetMove';
+  const verify = mark ? verifyMark : tracked ? verifyRoom : null;
+  if (tracked) check = setTimeout(() => {
     if (canVerify()) {
       app.redraw();
       app.wakeRoom();
