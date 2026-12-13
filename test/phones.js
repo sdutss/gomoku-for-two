@@ -6,7 +6,7 @@ const { memoryDatabase } = require('./simulation');
 
 const frame = () => new Promise((resolve) => setImmediate(resolve));
 
-async function phones(t, count = 2, size = [320, 568], accounts = []) {
+async function phones(t, count = 2, size = [320, 568], accounts = [], platformOverrides = {}) {
   const db = memoryDatabase();
   const clients = [];
   for (let index = 0; index < count; index++) {
@@ -96,6 +96,7 @@ async function phones(t, count = 2, size = [320, 568], accounts = []) {
     ]) {
       platform['on' + name] = (fn) => (events[name] = fn);
     }
+    Object.assign(platform, platformOverrides);
     let app = new RoomApp(platform);
     const gesture = async (a, b = a) => {
       events.TouchStart({ touches: [a] });
